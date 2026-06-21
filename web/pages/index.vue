@@ -3,6 +3,7 @@ import type { Status, Stats, Series } from '~/types/api'
 
 const api = useApi()
 const { t, locale, locales, setLocale } = useI18n()
+const { isServerSoftware } = useLinkableSoftware()
 
 type LocaleOption = {
   code: string

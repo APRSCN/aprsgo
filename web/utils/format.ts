@@ -57,21 +57,6 @@ export function formatMB(mb: number): string {
   return `${mb.toFixed(2)} MB`
 }
 
-// serverSoftwareNames are the APRS-IS server packages that host their own
-// status dashboard on the HTTP/status port. Matched as whole names
-// (case-insensitive) to avoid false positives like "APRSdroid" ~ "aprsd".
-const serverSoftwareNames = new Set(['aprsc', 'aprsd', 'aprsgo', 'javaprssrvr'])
-
-// isServerSoftware reports whether a software name denotes an APRS-IS server
-// (vs. an ordinary client). The software field is the bare program name (the
-// version is carried separately), so an exact, whole-name match is correct.
-export function isServerSoftware(software: string): boolean {
-  if (!software) return false
-  // Use the first whitespace-delimited token in case a version slipped in.
-  const name = software.trim().split(/\s+/)[0].toLowerCase()
-  return serverSoftwareNames.has(name)
-}
-
 // hostOnly strips a trailing :port from an address while preserving IPv6
 // bracket notation. "192.0.2.1:10152" -> "192.0.2.1"; "[::1]:8080" -> "[::1]".
 export function hostOnly(addr: string): string {
@@ -102,4 +87,3 @@ export function serverStatusLink(addr: string): string {
 export function callsignLink(call: string): string {
   return `https://aprs.cn/callsign/${encodeURIComponent(call)}`
 }
-
