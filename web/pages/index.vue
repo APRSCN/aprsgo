@@ -4,6 +4,11 @@ import type { Status, Stats, Series } from '~/types/api'
 const api = useApi()
 const { t, locale, locales, setLocale } = useI18n()
 
+type LocaleOption = {
+  code: string
+  name?: string
+}
+
 const status = ref<Status | null>(null)
 const stats = ref<Stats | null>(null)
 const error = ref<string>('')
@@ -86,8 +91,13 @@ const graphFormatter = computed(() => {
   return (v: number) => formatNumber(v)
 })
 const graphTitle = computed(() => graphOptions.value.find((o) => o.value === graphKey.value)?.label ?? '')
+const localeOptions = computed(() => unref(locales) as LocaleOption[])
+const currentLocaleName = computed(
+  () => localeOptions.value.find((l) => l.code === locale.value)?.name ?? locale.value,
+)
 
 function onLocaleChange(code: string) {
+  if (code === locale.value) return
   setLocale(code as any)
 }
 </script>
@@ -95,7 +105,7 @@ function onLocaleChange(code: string) {
 <template>
   <div class="mx-auto max-w-[1600px] px-4 py-6">
     <!-- Header -->
-    <header class="mb-6 flex items-center justify-between">
+    <header class="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
       <div class="flex items-center gap-3">
         <img src="/logo.svg" alt="logo" class="h-10 w-10" @error="(e: any) => (e.target.style.display = 'none')" />
         <div>
@@ -103,10 +113,46 @@ function onLocaleChange(code: string) {
           <p class="text-sm text-gray-500">{{ server?.software }} {{ server?.codename }}</p>
         </div>
       </div>
-      <div class="flex items-center gap-2">
-        <el-select :model-value="locale" size="small" style="width: 120px" @update:model-value="onLocaleChange">
-          <el-option v-for="l in (locales as any[])" :key="l.code" :label="l.name" :value="l.code" />
-        </el-select>
+      <div class="flex flex-wrap items-center justify-start gap-2 sm:justify-end">
+        <el-dropdown trigger="click" placement="bottom-end" @command="onLocaleChange">
+          <el-button
+            size="small"
+            class="language-trigger"
+            :aria-label="t('lang.label')"
+            :title="`${t('lang.label')}: ${currentLocaleName}`"
+          >
+            <svg
+              class="language-trigger__icon"
+              aria-hidden="true"
+              viewBox="0 0 512 512"
+              xmlns="http://www.w3.org/2000/svg"
+            >
+              <path
+                d="M478.33 433.6l-90-218a22 22 0 0 0-40.67 0l-90 218a22 22 0 1 0 40.67 16.79L316.66 406h102.67l18.33 44.39A22 22 0 0 0 458 464a22 22 0 0 0 20.32-30.4ZM334.83 362 368 281.65 401.17 362Z"
+              />
+              <path
+                d="M267.84 342.92a22 22 0 0 0-4.89-30.7c-.2-.15-15-11.13-36.49-34.73 39.65-53.68 62.11-114.75 71.27-143.49H330a22 22 0 0 0 0-44H214V70a22 22 0 0 0-44 0v20H54a22 22 0 0 0 0 44h197.25c-9.52 26.95-27.05 69.5-53.79 108.36-31.41-41.68-43.08-68.65-43.17-68.87a22 22 0 0 0-40.58 17c.58 1.38 14.55 34.23 52.86 83.93.92 1.19 1.83 2.35 2.74 3.51-39.24 44.35-77.74 71.86-93.85 80.74a22 22 0 1 0 21.07 38.63c2.16-1.18 48.6-26.89 101.63-85.59 22.52 24.08 38 35.44 38.93 36.1a22 22 0 0 0 30.75-4.9Z"
+              />
+            </svg>
+            <el-icon class="language-trigger__arrow" aria-hidden="true"><ElIconArrowDown /></el-icon>
+          </el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item
+                v-for="l in localeOptions"
+                :key="l.code"
+                :command="l.code"
+                class="language-option"
+                :class="{ 'language-option--active': l.code === locale }"
+              >
+                <span>{{ l.name ?? l.code }}</span>
+                <el-icon v-if="l.code === locale" class="language-option__check" aria-hidden="true">
+                  <ElIconCheck />
+                </el-icon>
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
         <el-tag v-if="uplink?.up" type="success" effect="dark">{{ t('header.uplinkOnline') }}</el-tag>
         <el-tag v-else type="info" effect="dark">{{ t('header.noUplink') }}</el-tag>
         <el-tag v-if="peers.length" type="warning" effect="dark">{{ t('header.peers', { n: peers.length }) }}</el-tag>
@@ -294,3 +340,42 @@ function onLocaleChange(code: string) {
     <footer class="mt-8 text-center text-xs text-gray-400">{{ t('footer.text') }}</footer>
   </div>
 </template>
+
+<style scoped>
+.language-trigger {
+  align-items: center;
+  border-radius: 9999px !important;
+  gap: 2px;
+  padding: 0 10px !important;
+}
+
+.language-trigger__icon {
+  color: #374151;
+  fill: currentColor;
+  height: 17px;
+  width: 17px;
+}
+
+.language-trigger__arrow {
+  color: #6b7280;
+  font-size: 12px;
+  margin-left: 2px;
+}
+
+.language-option {
+  align-items: center;
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  min-width: 168px;
+}
+
+.language-option--active {
+  color: var(--el-color-primary);
+  font-weight: 600;
+}
+
+.language-option__check {
+  flex: 0 0 auto;
+}
+</style>

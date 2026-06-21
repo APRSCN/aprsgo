@@ -21,6 +21,15 @@ export default defineNuxtConfig({
     locales: [
       { code: 'en', name: 'English', file: 'en.json' },
       { code: 'zh', name: '中文', file: 'zh.json' },
+      { code: 'zh-HK', name: '繁體中文（香港）', file: 'zh-HK.json' },
+      { code: 'zh-TW', name: '繁體中文（台灣）', file: 'zh-TW.json' },
+      { code: 'ru', name: 'Русский', file: 'ru.json' },
+      { code: 'fr', name: 'Français', file: 'fr.json' },
+      { code: 'eo', name: 'Esperanto', file: 'eo.json' },
+      { code: 'ja', name: '日本語', file: 'ja.json' },
+      { code: 'ko', name: '한국어', file: 'ko.json' },
+      { code: 'de', name: 'Deutsch', file: 'de.json' },
+      { code: 'es', name: 'Español', file: 'es.json' },
     ],
     detectBrowserLanguage: {
       useCookie: true,

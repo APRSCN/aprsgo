@@ -38,7 +38,7 @@ func Status(c fiber.Ctx) error {
 			cpuNum += u.Cores
 		}
 		if cpuNum > 1 {
-			cpuModel = data.StrConcat(string(cpuNum), "x", cpuModel)
+			cpuModel = data.StrConcat(data.I32toa(cpuNum), " x ", cpuModel)
 		}
 		break
 	}

@@ -14,7 +14,7 @@ require (
 	github.com/shirou/gopsutil/v4 v4.26.5
 	github.com/spf13/viper v1.21.0
 	go.gh.ink/json v1.2.0
-	go.gh.ink/toolbox v1.16.0
+	go.gh.ink/toolbox v1.17.0
 	go.gh.ink/toolbox/fiber/v3 v3.0.0
 	go.uber.org/zap v1.28.0
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1
