@@ -25,6 +25,7 @@ func recvHandler(packet string) {
 	now := time.Now()
 
 	Stats.AddReceivedPackets(1)
+	Stats.AddReceivedBytes(uint64(len(packet) + len("\r\n")))
 
 	if dupRecords.Seen(packet) {
 		Stats.AddReceivedDups(1)
@@ -58,6 +59,7 @@ func sendHandler(c *client.Client, dataCh <-chan StreamData) {
 		}
 		// Count packet tx
 		Stats.AddSentPackets(1)
+		Stats.AddSentBytes(uint64(len(data.Data.Raw) + len("\r\n")))
 	}
 }
 

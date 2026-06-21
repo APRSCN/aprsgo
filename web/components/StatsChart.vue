@@ -30,7 +30,7 @@ function buildOption() {
     },
     grid: { left: '3%', right: '4%', bottom: 60, containLabel: true },
     xAxis: { type: 'time', boundaryGap: false },
-    yAxis: { type: 'value', boundaryGap: [0, '100%'] },
+    yAxis: { type: 'value', min: 0, boundaryGap: [0, '15%'] },
     // Time-range zoom: drag the slider or scroll/pinch inside the chart.
     dataZoom: [
       { type: 'inside', throttle: 50 },

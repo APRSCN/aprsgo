@@ -50,7 +50,6 @@ func Status(c fiber.Ctx) error {
 	var up *model.ReturnUplink = nil
 	if uc := uplink2.GetClient(); uc != nil {
 		us := uplink2.Stats.Snapshot()
-		cs := uc.GetStats()
 		up = &model.ReturnUplink{
 			ID:           uc.Callsign(),
 			Mode:         uc.Mode(),
@@ -69,10 +68,10 @@ func Status(c fiber.Ctx) error {
 			PacketRXRate: us.RecvPacketRate,
 			PacketTX:     us.SentPackets,
 			PacketTXRate: us.SendPacketRate,
-			BytesRX:      cs.TotalRecvBytes,
-			BytesRXRate:  cs.CurrentRecvRate,
-			BytesTX:      cs.TotalSentBytes,
-			BytesTXRate:  cs.CurrentSentRate,
+			BytesRX:      us.ReceivedBytes,
+			BytesRXRate:  us.RecvByteRate,
+			BytesTX:      us.SentBytes,
+			BytesTXRate:  us.SendByteRate,
 		}
 	}
 
@@ -145,30 +144,21 @@ func Status(c fiber.Ctx) error {
 
 	sysStatus := system.Snapshot()
 
-	// Process-wide totals combine the inbound client ports with the uplink
-	// link, so the figures reflect the whole server's traffic rather than only
-	// locally-connected clients. RX is everything the server received (client
-	// uploads + uplink downstream); TX is everything it sent (data delivered to
-	// clients + packets pushed upstream). On a feed/igate the uplink downstream
-	// dominates, which is why client-only totals looked empty.
+	// Dashboard totals represent uplink traffic: RX from the upstream server
+	// and TX sent upstream. Client fan-out counters remain visible in the
+	// listener/client tables, but are not mixed into these summary cards.
 	gs := listener2.GlobalStats()
 	us := uplink2.Stats.Snapshot()
-	var ulBytesRX, ulBytesRXRate, ulBytesTX, ulBytesTXRate uint64
-	if uc := uplink2.GetClient(); uc != nil {
-		cs := uc.GetStats()
-		ulBytesRX, ulBytesRXRate = cs.TotalRecvBytes, cs.CurrentRecvRate
-		ulBytesTX, ulBytesTXRate = cs.TotalSentBytes, cs.CurrentSentRate
-	}
 	totals := model.ReturnTotals{
 		Clients:       listener2.GlobalClientCount(),
-		PacketRX:      gs.ReceivedPackets + us.ReceivedPackets,
-		PacketTX:      gs.SentPackets + us.SentPackets,
-		BytesRX:       gs.ReceivedBytes + ulBytesRX,
-		BytesTX:       gs.SentBytes + ulBytesTX,
-		PacketRXRate:  gs.RecvPacketRate + us.RecvPacketRate,
-		PacketTXRate:  gs.SendPacketRate + us.SendPacketRate,
-		BytesRXRate:   gs.RecvByteRate + ulBytesRXRate,
-		BytesTXRate:   gs.SendByteRate + ulBytesTXRate,
+		PacketRX:      us.ReceivedPackets,
+		PacketTX:      us.SentPackets,
+		BytesRX:       us.ReceivedBytes,
+		BytesTX:       us.SentBytes,
+		PacketRXRate:  us.RecvPacketRate,
+		PacketTXRate:  us.SendPacketRate,
+		BytesRXRate:   us.RecvByteRate,
+		BytesTXRate:   us.SendByteRate,
 		Dupes:         gs.ReceivedDups + us.ReceivedDups,
 		PositionCache: historydb.Positions.Len(),
 	}

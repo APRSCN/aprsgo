@@ -9,10 +9,10 @@
   "card.onlineClients": "在线客户端",
   "card.cpu": "CPU",
 
-  "totals.packetsRx": "累计接收包",
-  "totals.packetsTx": "累计发送包",
-  "totals.bytesRx": "累计接收字节",
-  "totals.bytesTx": "累计发送字节",
+  "totals.packetsRx": "上行累计接收包",
+  "totals.packetsTx": "上行累计发送包",
+  "totals.bytesRx": "上行累计接收字节",
+  "totals.bytesTx": "上行累计发送字节",
   "totals.dupes": "丢弃重复包",
   "totals.positionCache": "位置缓存",
 

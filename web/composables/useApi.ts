@@ -6,13 +6,13 @@ import type { ApiEnvelope, Status, Stats } from '~/types/api'
 export function useApi() {
   const base = useRuntimeConfig().public.apiBase
 
-  async function get<T>(path: string): Promise<T> {
-    const res = await $fetch<ApiEnvelope<T>>(`${base}${path}`)
+  async function get<T>(path: string, query?: Record<string, string>): Promise<T> {
+    const res = await $fetch<ApiEnvelope<T>>(`${base}${path}`, { query })
     return res.data
   }
 
   return {
     getStatus: () => get<Status>('/status'),
-    getStats: () => get<Stats>('/stats'),
+    getStats: (query?: Record<string, string>) => get<Stats>('/stats', query),
   }
 }

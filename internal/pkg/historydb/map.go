@@ -1,6 +1,7 @@
 package historydb
 
 import (
+	"sort"
 	"sync"
 	"time"
 )
@@ -42,13 +43,31 @@ func (d *MapFloat64History) ClearByKey(TTL float64) {
 
 // ToSlice transfers map to slice
 func (d *MapFloat64History) ToSlice() [][2]any {
+	return d.ToSliceRange(0, 0)
+}
+
+// ToSliceRange transfers map to a timestamp-sorted slice. When from or to is
+// zero, that side of the range is left open.
+func (d *MapFloat64History) ToSliceRange(from, to float64) [][2]any {
 	d.l.RLock()
 	defer d.l.RUnlock()
-	ret := make([][2]any, len(d.D))
-	count := 0
+
+	ret := make([][2]any, 0, len(d.D))
 	for k, v := range d.D {
-		ret[count] = [2]any{k, v}
-		count++
+		ts, ok := k.(float64)
+		if !ok {
+			continue
+		}
+		if from > 0 && ts < from {
+			continue
+		}
+		if to > 0 && ts > to {
+			continue
+		}
+		ret = append(ret, [2]any{ts, v})
 	}
+	sort.Slice(ret, func(i, j int) bool {
+		return ret[i][0].(float64) < ret[j][0].(float64)
+	})
 	return ret
 }

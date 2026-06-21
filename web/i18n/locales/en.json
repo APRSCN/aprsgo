@@ -9,10 +9,10 @@
   "card.onlineClients": "Online Clients",
   "card.cpu": "CPU",
 
-  "totals.packetsRx": "Total Packets RX",
-  "totals.packetsTx": "Total Packets TX",
-  "totals.bytesRx": "Total Bytes RX",
-  "totals.bytesTx": "Total Bytes TX",
+  "totals.packetsRx": "Uplink Packets RX",
+  "totals.packetsTx": "Uplink Packets TX",
+  "totals.bytesRx": "Uplink Bytes RX",
+  "totals.bytesTx": "Uplink Bytes TX",
   "totals.dupes": "Duplicates Dropped",
   "totals.positionCache": "Position Cache",
 

@@ -30,6 +30,8 @@ func Snapshot() model.SystemStatus {
 
 var StatsMemory *historydb.MapFloat64History
 
+const statsRetention = 72 * time.Hour
+
 // Daemon is the system daemon
 func Daemon() {
 	lastHistoryDBRecord := time.Now().Add(-1 * time.Minute)
@@ -104,7 +106,7 @@ func Daemon() {
 			StatsMemory.Record(float64(now.UnixNano())/1e9, snap.Memory.Self)
 
 			// ClearByValue expired data
-			StatsMemory.ClearByKey(30 * 24 * 60 * 60)
+			StatsMemory.ClearByKey(statsRetention.Seconds())
 
 			lastHistoryDBRecord = time.Now()
 		}

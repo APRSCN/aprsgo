@@ -8,6 +8,8 @@ import (
 	"github.com/APRSCN/aprsgo/internal/pkg/historydb"
 )
 
+const statsRetention = 72 * time.Hour
+
 // Stats holds the uplink's cumulative counters and per-second rates. It uses
 // the shared atomic Counters type so the receive/send handlers, the rate
 // updater and the status HTTP handler can touch it concurrently without a data
@@ -68,31 +70,23 @@ func stats() {
 			now := time.Now()
 			key := float64(now.UnixNano()) / 1e9
 
-			// Uplink byte rates (nil while disconnected -> zeroes).
-			var recvRate, sentRate uint64
-			if c := GetClient(); c != nil {
-				cs := c.GetStats()
-				recvRate = cs.CurrentRecvRate
-				sentRate = cs.CurrentSentRate
-			}
-
 			snap := Stats.Snapshot()
 
 			// Record packet rx rate
 			StatsPacketRX.Record(key, float64(snap.RecvPacketRate))
-			StatsPacketRX.ClearByKey(30 * 24 * 60 * 60)
+			StatsPacketRX.ClearByKey(statsRetention.Seconds())
 
 			// Record bytes rx rate
-			StatsBytesRX.Record(key, float64(recvRate))
-			StatsBytesRX.ClearByKey(30 * 24 * 60 * 60)
+			StatsBytesRX.Record(key, float64(snap.RecvByteRate))
+			StatsBytesRX.ClearByKey(statsRetention.Seconds())
 
 			// Record packet tx rate
 			StatsPacketTX.Record(key, float64(snap.SendPacketRate))
-			StatsPacketTX.ClearByKey(30 * 24 * 60 * 60)
+			StatsPacketTX.ClearByKey(statsRetention.Seconds())
 
 			// Record bytes tx rate
-			StatsBytesTX.Record(key, float64(sentRate))
-			StatsBytesTX.ClearByKey(30 * 24 * 60 * 60)
+			StatsBytesTX.Record(key, float64(snap.SendByteRate))
+			StatsBytesTX.ClearByKey(statsRetention.Seconds())
 		}
 	}
 }

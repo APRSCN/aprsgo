@@ -24,7 +24,7 @@ async function refreshStatus() {
 
 async function refreshStats() {
   try {
-    stats.value = await api.getStats()
+    stats.value = await api.getStats({ since: '24h' })
   } catch {
     /* charts are best-effort */
   }
