@@ -1,7 +1,6 @@
 package uplink
 
 import (
-	"fmt"
 	"sync"
 	"time"
 
@@ -241,7 +240,7 @@ func tryUplink(group string, up uplinkTarget) bool {
 		client.WithBufSize(config.Get().Server.BuffSize * 1024),
 		client.WithLogger(&ZapLogger{logger: logger.L}),
 		client.WithSoftwareAndVersion(
-			meta.ENName, fmt.Sprintf("%s/%s", meta.Nickname, meta.Version),
+			meta.ENName, meta.Nickname+"/"+meta.Version,
 		),
 		client.WithHandler(recvHandler),
 		// Reconnection contract: the manager owns reconnection, so the

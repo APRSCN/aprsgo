@@ -51,7 +51,7 @@ func dupeKey(packet string) string {
 		// still suppress exact repeats.
 		return packet
 	}
-	return src + ":" + info
+	return strings.Join([]string{src, info}, ":")
 }
 
 // hashKey returns the 64-bit FNV-1a hash of s.

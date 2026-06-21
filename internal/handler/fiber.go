@@ -1,8 +1,9 @@
 package handler
 
 import (
-	"fmt"
 	"io/fs"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/APRSCN/aprsgo/internal/infra/config"
@@ -19,6 +20,7 @@ import (
 	"github.com/gofiber/utils/v2"
 	"go.gh.ink/json"
 	"go.gh.ink/toolbox/fiber/v3/ip"
+	"go.gh.ink/toolbox/xfmt"
 	"go.uber.org/zap"
 )
 
@@ -121,7 +123,9 @@ func registerStatic(app *fiber.App, webFS fs.FS) {
 func Run(webFS fs.FS) *fiber.App {
 	app := fiberAPP(webFS)
 
-	addr := fmt.Sprintf("%s:%d", config.Get().Server.Status.Host, config.Get().Server.Status.Port)
+	addr := strings.Join([]string{
+		config.Get().Server.Status.Host, strconv.Itoa(config.Get().Server.Status.Port),
+	}, ":")
 
 	// Build the HTTP listener through the upgrade helper so the status port is
 	// also handed off across a live upgrade (and adopted from a parent process
@@ -150,8 +154,8 @@ func Run(webFS fs.FS) *fiber.App {
 			visit = "localhost"
 		}
 
-		logger.L.Info(fmt.Sprintf("Server is running on %s:%d", host, config.Get().Server.Status.Port))
-		logger.L.Debug(fmt.Sprintf("Visit by %s:%d", visit, config.Get().Server.Status.Port))
+		logger.L.Info(xfmt.Sprintf("Server is running on %s:%d", host, config.Get().Server.Status.Port))
+		logger.L.Debug(xfmt.Sprintf("Visit by %s:%d", visit, config.Get().Server.Status.Port))
 	}
 
 	return app

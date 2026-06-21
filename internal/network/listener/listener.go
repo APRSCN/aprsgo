@@ -2,7 +2,8 @@ package listener
 
 import (
 	"errors"
-	"fmt"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -257,7 +258,7 @@ func load() {
 
 	// Start the servers now that the slice is published.
 	for _, l := range built {
-		addr := fmt.Sprintf("%s:%d", l.Host, l.Port)
+		addr := strings.Join([]string{l.Host, strconv.Itoa(l.Port)}, ":")
 		switch {
 		case l.s != nil:
 			if err := l.s.Start(addr); err != nil {

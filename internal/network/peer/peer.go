@@ -13,8 +13,8 @@ package peer
 
 import (
 	"bufio"
-	"fmt"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -174,7 +174,7 @@ func Init() {
 		started = append(started, m)
 		logger.L.Info("Core peer group started",
 			zap.String("name", m.name),
-			zap.String("bind", fmt.Sprintf("%s:%d", m.bindHost, m.bindPort)),
+			zap.String("bind", strings.Join([]string{m.bindHost, strconv.Itoa(m.bindPort)}, ":")),
 			zap.Int("peers", len(m.peers)))
 	}
 
@@ -201,7 +201,7 @@ func configuredGroups() []config.PeerGroupConfig {
 func buildManager(gc config.PeerGroupConfig) *Manager {
 	m := &Manager{name: gc.Name, bindHost: gc.Host, bindPort: gc.Port, stop: make(chan struct{})}
 	for _, p := range gc.Peers {
-		hostport := fmt.Sprintf("%s:%d", p.Host, p.Port)
+		hostport := strings.Join([]string{p.Host, strconv.Itoa(p.Port)}, ":")
 		if strings.EqualFold(p.Protocol, "tcp") {
 			rp := &remotePeer{name: p.Name, id: p.ID, tcp: true, tcpAddr: hostport}
 			if ips, err := net.LookupIP(p.Host); err == nil && len(ips) > 0 {
@@ -242,7 +242,7 @@ func (m *Manager) hasTCP() bool {
 
 // start opens the needed transports and launches the receive/dial/send loops.
 func (m *Manager) start() error {
-	bind := fmt.Sprintf("%s:%d", m.bindHost, m.bindPort)
+	bind := strings.Join([]string{m.bindHost, strconv.Itoa(m.bindPort)}, ":")
 
 	if m.hasUDP() {
 		udpAddr, err := net.ResolveUDPAddr("udp", bind)

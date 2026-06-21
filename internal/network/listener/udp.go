@@ -2,7 +2,6 @@ package listener
 
 import (
 	"errors"
-	"fmt"
 	"net"
 	"sync"
 	"time"
@@ -10,6 +9,7 @@ import (
 	"github.com/APRSCN/aprsgo/internal/infra/logger"
 	"github.com/APRSCN/aprsgo/internal/model"
 	"github.com/APRSCN/aprsgo/internal/upgrade"
+	"go.gh.ink/toolbox/data"
 	"go.uber.org/zap"
 )
 
@@ -49,7 +49,7 @@ func (s *UDPSubmitServer) Start(addr string) error {
 		return err
 	}
 	s.conn = conn
-	logger.L.Info(fmt.Sprintf("APRS UDP submit listening on %s", addr))
+	logger.L.Info(data.StrConcat("APRS UDP submit listening on ", addr))
 	s.wg.Add(2)
 	go s.serve()
 	go s.updateStats()

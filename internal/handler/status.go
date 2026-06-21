@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"fmt"
 	"runtime"
 	"time"
 
@@ -16,6 +15,7 @@ import (
 	"github.com/APRSCN/aprsgo/internal/system"
 	"github.com/gofiber/fiber/v3"
 	"github.com/shirou/gopsutil/v4/cpu"
+	"go.gh.ink/toolbox/data"
 )
 
 // Status returns status as JSON
@@ -38,7 +38,7 @@ func Status(c fiber.Ctx) error {
 			cpuNum += u.Cores
 		}
 		if cpuNum > 1 {
-			cpuModel = fmt.Sprintf("%d x %s", cpuNum, cpuModel)
+			cpuModel = data.StrConcat(string(cpuNum), "x", cpuModel)
 		}
 		break
 	}

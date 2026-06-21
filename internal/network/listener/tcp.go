@@ -28,6 +28,8 @@ import (
 	"github.com/APRSCN/aprsutils/filter"
 	"github.com/APRSCN/aprsutils/parser"
 	"github.com/APRSCN/aprsutils/qConstruct"
+	dataTool "go.gh.ink/toolbox/data"
+	"go.gh.ink/toolbox/xfmt"
 	"go.uber.org/zap"
 )
 
@@ -318,7 +320,7 @@ func (c *TCPAPRSClient) stopHeartbeat() {
 // client. A full queue here is transient and simply skipped until the next
 // tick.
 func (c *TCPAPRSClient) sendHeartbeat() {
-	if err := c.Send(fmt.Sprintf(
+	if err := c.Send(xfmt.Sprintf(
 		"# %s-%s %s %s %s",
 		meta.ENName, meta.Nickname, meta.Version,
 		time.Now().Format(time.RFC1123),
@@ -354,7 +356,7 @@ func (c *TCPAPRSClient) handleUplinkData() {
 		// the receiver can tell them apart); everyone else ignores them.
 		if data.Dupe {
 			if snap.dupefeed {
-				_ = c.Send("dup " + data.Data.Raw)
+				_ = c.Send(dataTool.StrConcat("dup ", data.Data.Raw))
 				c.stats.AddSentPackets(1)
 			}
 			continue
@@ -552,9 +554,9 @@ func (s *TCPAPRSServer) Start(addr string) error {
 	// Wrap in TLS if configured.
 	if s.tlsConfig != nil {
 		s.listener = tls.NewListener(s.listener, s.tlsConfig)
-		logger.L.Info(fmt.Sprintf("APRS listening on %s (TLS)", addr))
+		logger.L.Info(xfmt.Sprintf("APRS listening on %s (TLS)", addr))
 	} else {
-		logger.L.Info(fmt.Sprintf("APRS listening on %s", addr))
+		logger.L.Info(xfmt.Sprintf("APRS listening on %s", addr))
 	}
 
 	// Start statistics updater for this server
@@ -729,7 +731,7 @@ func (s *TCPAPRSServer) handleClient(conn net.Conn) {
 	c.startHeartbeat()
 
 	// Send welcome message
-	_ = c.Send(fmt.Sprintf("# %s %s/%s", meta.ENName, meta.Version, meta.Nickname))
+	_ = c.Send("# " + meta.ENName + " " + meta.Version + "/" + meta.Nickname)
 
 	// Subscribe to data stream for this client
 	c.dataCh, c.unsubscribe = uplink.Stream.Subscribe()
@@ -775,7 +777,7 @@ func (s *TCPAPRSServer) handleClient(conn net.Conn) {
 			case errors.Is(err, io.EOF):
 				return
 			}
-			logger.L.Debug(fmt.Sprintf("Read error from %s", remoteAddr), zap.Error(err))
+			logger.L.Debug(xfmt.Sprintf("Read error from %s", remoteAddr), zap.Error(err))
 			return
 		}
 
@@ -969,7 +971,7 @@ func (s *TCPAPRSServer) handleLogin(client *TCPAPRSClient, packet string) {
 				if parts[k+i] == serverCommandFilter {
 					break
 				}
-				filterSpec += fmt.Sprintf("%s ", parts[k+i])
+				filterSpec += dataTool.StrConcat(parts[k+i], " ")
 			}
 			filterSpec = strings.TrimSuffix(filterSpec, " ")
 		}
@@ -1000,12 +1002,12 @@ func (s *TCPAPRSServer) handleLogin(client *TCPAPRSClient, packet string) {
 	if byPass || byCert {
 		client.verified = true
 		setNoDelay(client.conn)
-		_ = client.Send(fmt.Sprintf("# logresp %s verified, server %s", callSign, config.Get().Server.ID))
+		_ = client.Send(xfmt.Sprintf("# logresp %s verified, server %s", callSign, config.Get().Server.ID))
 		logger.L.Info("Client logged in",
 			zap.String("callsign", callSign), zap.Bool("verified", true),
 			zap.Bool("cert", byCert))
 	} else {
-		_ = client.Send(fmt.Sprintf("# logresp %s unverified, server %s", callSign, config.Get().Server.ID))
+		_ = client.Send(xfmt.Sprintf("# logresp %s unverified, server %s", callSign, config.Get().Server.ID))
 		logger.L.Warn("Client login unverified - invalid passcode", zap.String("callsign", callSign))
 	}
 	client.loggedIn = true

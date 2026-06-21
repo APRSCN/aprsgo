@@ -14,15 +14,19 @@
 // request returns an error and ListenTCP / ListenUDP simply bind fresh.
 package upgrade
 
-import "net"
+import (
+	"net"
+
+	"go.gh.ink/toolbox/data"
+)
 
 // envFDList is the environment variable carrying the inherited-socket map from
 // parent to child: a comma-separated list of "key" entries, in the same order
 // as the extra file descriptors (which start at fd 3 in the child).
 const envFDList = "APRSGO_UPGRADE_FDS"
 
-func tcpKey(addr string) string { return "tcp:" + addr }
-func udpKey(addr string) string { return "udp:" + addr }
+func tcpKey(addr string) string { return data.StrConcat("tcp:", addr) }
+func udpKey(addr string) string { return data.StrConcat("udp:", addr) }
 
 // ListenTCP returns a TCP listener for addr, adopting an inherited socket if
 // one was passed by a parent process during an upgrade, otherwise binding
