@@ -129,7 +129,6 @@ type ReturnTotals struct {
 
 // ReturnStatus provides a struct to return status of server
 type ReturnStatus struct {
-	Msg       string            `json:"msg"`
 	Server    ReturnServer      `json:"server"`
 	Totals    ReturnTotals      `json:"totals"`
 	Uplink    *ReturnUplink     `json:"uplink"`

@@ -1,6 +1,6 @@
 package meta
 
 const ENName = "APRSGo"
-const Nickname = "Ampere"
+const Codename = "Ampere"
 
-const ServerText = ENName + " " + Version + "/" + Nickname
+const ServerText = ENName + " " + Version + "/" + Codename

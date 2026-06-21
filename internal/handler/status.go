@@ -7,9 +7,9 @@ import (
 	"github.com/APRSCN/aprsgo/internal/infra/config"
 	"github.com/APRSCN/aprsgo/internal/meta"
 	"github.com/APRSCN/aprsgo/internal/model"
-	listener2 "github.com/APRSCN/aprsgo/internal/network/listener"
+	"github.com/APRSCN/aprsgo/internal/network/listener"
 	"github.com/APRSCN/aprsgo/internal/network/peer"
-	uplink2 "github.com/APRSCN/aprsgo/internal/network/uplink"
+	"github.com/APRSCN/aprsgo/internal/network/uplink"
 	"github.com/APRSCN/aprsgo/internal/pkg/historydb"
 	"github.com/APRSCN/aprsgo/internal/pkg/utils"
 	"github.com/APRSCN/aprsgo/internal/system"
@@ -48,8 +48,8 @@ func Status(c fiber.Ctx) error {
 
 	// Get uplink
 	var up *model.ReturnUplink = nil
-	if uc := uplink2.GetClient(); uc != nil {
-		us := uplink2.Stats.Snapshot()
+	if uc := uplink.GetClient(); uc != nil {
+		us := uplink.Stats.Snapshot()
 		up = &model.ReturnUplink{
 			ID:           uc.Callsign(),
 			Mode:         uc.Mode(),
@@ -61,7 +61,7 @@ func Status(c fiber.Ctx) error {
 			Server:       uc.Server(),
 			Up:           uc.Up(),
 			Uptime:       uc.Uptime(),
-			Last:         uplink2.LastTime(),
+			Last:         uplink.LastTime(),
 			PacketRX:     us.ReceivedPackets,
 			PacketRXDup:  us.ReceivedDups,
 			PacketRXErr:  us.ReceivedErrors,
@@ -77,7 +77,7 @@ func Status(c fiber.Ctx) error {
 
 	// Get listeners
 	listeners := make([]*model.ReturnListener, 0)
-	for _, l := range listener2.ListenersSnapshot() {
+	for _, l := range listener.ListenersSnapshot() {
 		if l.Visible == "hidden" {
 			continue
 		}
@@ -104,7 +104,7 @@ func Status(c fiber.Ctx) error {
 
 	// Get clients
 	clients := make([]*model.ReturnClient, 0)
-	for _, v := range listener2.ClientsSnapshot() {
+	for _, v := range listener.ClientsSnapshot() {
 		clients = append(clients, &model.ReturnClient{
 			At:           v.At,
 			Port:         v.Port,
@@ -147,10 +147,10 @@ func Status(c fiber.Ctx) error {
 	// Dashboard totals represent uplink traffic: RX from the upstream server
 	// and TX sent upstream. Client fan-out counters remain visible in the
 	// listener/client tables, but are not mixed into these summary cards.
-	gs := listener2.GlobalStats()
-	us := uplink2.Stats.Snapshot()
+	gs := listener.GlobalStats()
+	us := uplink.Stats.Snapshot()
 	totals := model.ReturnTotals{
-		Clients:       listener2.GlobalClientCount(),
+		Clients:       listener.GlobalClientCount(),
 		PacketRX:      us.ReceivedPackets,
 		PacketTX:      us.SentPackets,
 		BytesRX:       us.ReceivedBytes,
@@ -164,7 +164,6 @@ func Status(c fiber.Ctx) error {
 	}
 
 	return model.RespSuccess(c, model.ReturnStatus{
-		Msg: "success",
 		Server: model.ReturnServer{
 			Admin:    config.Get().Admin.Name,
 			Email:    config.Get().Admin.Email,
@@ -172,7 +171,7 @@ func Status(c fiber.Ctx) error {
 			Arch:     runtime.GOARCH,
 			ID:       config.Get().Server.ID,
 			Software: meta.ENName,
-			Codename: meta.Nickname,
+			Codename: meta.Codename,
 			Version:  meta.Version,
 			Now:      timeNow,
 			Uptime:   timeNow.Sub(meta.StartAt).Seconds(),

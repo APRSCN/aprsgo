@@ -3,22 +3,22 @@ package security
 import (
 	"testing"
 
-	config2 "github.com/APRSCN/aprsgo/internal/infra/config"
+	"github.com/APRSCN/aprsgo/internal/infra/config"
 )
 
 func setSecurityConfig(login, source []string, unverified, disallowOtherQ bool, qid string) {
-	var c config2.StaticConfig
+	var c config.StaticConfig
 	c.Server.DisallowLoginCall = login
 	c.Server.DisallowSourceCall = source
 	c.Server.DisallowUnverified = unverified
 	c.Server.DisallowOtherQProtocols = disallowOtherQ
 	c.Server.QProtocolID = qid
-	config2.Set(c)
+	config.Set(c)
 }
 
 func TestLoginAllowed(t *testing.T) {
 	setSecurityConfig([]string{"N0CALL", "TEST-*"}, nil, false, false, "")
-	defer config2.Set(config2.StaticConfig{})
+	defer config.Set(config.StaticConfig{})
 
 	cases := map[string]bool{
 		"N0CALL":    false,
@@ -36,7 +36,7 @@ func TestLoginAllowed(t *testing.T) {
 
 func TestSourceAllowed(t *testing.T) {
 	setSecurityConfig(nil, []string{"BAD-*"}, false, false, "")
-	defer config2.Set(config2.StaticConfig{})
+	defer config.Set(config.StaticConfig{})
 
 	cases := map[string]bool{
 		"N0CALL":   false, // built-in
@@ -55,7 +55,7 @@ func TestSourceAllowed(t *testing.T) {
 
 func TestQProtocolDefaults(t *testing.T) {
 	setSecurityConfig(nil, nil, false, false, "")
-	defer config2.Set(config2.StaticConfig{})
+	defer config.Set(config.StaticConfig{})
 	if QProtocolID() != "A" {
 		t.Errorf("QProtocolID default = %q, want A", QProtocolID())
 	}

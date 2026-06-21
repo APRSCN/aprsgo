@@ -322,7 +322,7 @@ func (c *TCPAPRSClient) stopHeartbeat() {
 func (c *TCPAPRSClient) sendHeartbeat() {
 	if err := c.Send(xfmt.Sprintf(
 		"# %s-%s %s %s %s",
-		meta.ENName, meta.Nickname, meta.Version,
+		meta.ENName, meta.Codename, meta.Version,
 		time.Now().Format(time.RFC1123),
 		config.Get().Server.ID,
 	)); err != nil {
@@ -731,7 +731,7 @@ func (s *TCPAPRSServer) handleClient(conn net.Conn) {
 	c.startHeartbeat()
 
 	// Send welcome message
-	_ = c.Send("# " + meta.ENName + " " + meta.Version + "/" + meta.Nickname)
+	_ = c.Send("# " + meta.ENName + " " + meta.Version + "/" + meta.Codename)
 
 	// Subscribe to data stream for this client
 	c.dataCh, c.unsubscribe = uplink.Stream.Subscribe()

@@ -17,13 +17,16 @@ type response[T any] struct {
 
 // Resp is the basic resp method to return data
 func Resp[T any](c fiber.Ctx, httpCode int, statusCode int, data T, msg string) error {
+	if httpCode != http.StatusOK {
+		statusCode = httpCode
+	}
 	return c.Status(httpCode).JSON(response[T]{statusCode, msg, data})
 }
 
 // --------------- 200 ---------------
 
 func RespSuccess[T any](c fiber.Ctx, data T) error {
-	return Resp(c, http.StatusOK, 0, data, "success")
+	return Resp(c, http.StatusOK, http.StatusOK, data, "success")
 }
 
 // --------------- 400 ---------------
@@ -39,7 +42,7 @@ func RespInternalServerError(c fiber.Ctx, err error) error {
 	logger.L.Error(
 		"internal server error happened",
 		zap.Error(err),
-		zap.String("requestID", requestID),
+		zap.String("request_id", requestID),
 	)
 	return Resp(c, http.StatusInternalServerError, 0, any(nil), "internal server error")
 }

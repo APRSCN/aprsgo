@@ -5,15 +5,15 @@ import (
 	"testing"
 	"time"
 
-	config2 "github.com/APRSCN/aprsgo/internal/infra/config"
+	"github.com/APRSCN/aprsgo/internal/infra/config"
 	"github.com/APRSCN/aprsgo/internal/infra/logger"
 	"go.uber.org/zap"
 )
 
 // emptyUplinkConfig returns a config with no uplinks, so the managers run idle
 // and Init/Reload/Stop exercise the lifecycle without any network I/O.
-func emptyUplinkConfig() config2.StaticConfig {
-	var c config2.StaticConfig
+func emptyUplinkConfig() config.StaticConfig {
+	var c config.StaticConfig
 	c.Server.ID = "TESTING"
 	c.Server.BuffSize = 128
 	return c
@@ -26,7 +26,7 @@ func emptyUplinkConfig() config2.StaticConfig {
 // race detector; it asserts only that the lifecycle completes without hanging.
 func TestUplinkConcurrentReload(t *testing.T) {
 	logger.L = zap.NewNop()
-	config2.Set(emptyUplinkConfig())
+	config.Set(emptyUplinkConfig())
 
 	Init()
 	t.Cleanup(Stop)

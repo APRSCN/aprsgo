@@ -25,7 +25,6 @@ type Statistics struct {
 
 // StatsReturn provides a struct to return stats of server
 type StatsReturn struct {
-	Msg            string   `json:"msg"`
 	Memory         [][2]any `json:"memory"`
 	UplinkPacketRX [][2]any `json:"uplink_packet_rx"`
 	UplinkPacketTX [][2]any `json:"uplink_packet_tx"`

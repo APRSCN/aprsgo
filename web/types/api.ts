@@ -131,7 +131,6 @@ export interface Totals {
 }
 
 export interface Status {
-  msg: string
   server: ServerInfo
   totals: Totals
   uplink: Uplink | null
@@ -143,7 +142,6 @@ export interface Status {
 export type Series = [number, number][]
 
 export interface Stats {
-  msg: string
   memory: Series
   uplink_packet_rx: Series
   uplink_packet_tx: Series
