@@ -173,6 +173,13 @@ func load() {
 	for _, lc := range config.Get().Server.Listeners {
 		idx := len(built)
 
+		// "client" is the canonical name for the client-defined-filter port;
+		// "igate" is kept as a compatible alias. Normalise for display, and
+		// map to the library's mode constant for behaviour.
+		if lc.Mode == "igate" || lc.Mode == "client" {
+			lc.Mode = "client"
+		}
+
 		// Precompile the listener-level filter (if any).
 		var lf *filter.Filter
 		if lc.Filter != "" {
@@ -216,6 +223,9 @@ func load() {
 		// A dupefeed port serves the duplicate stream; internally it behaves
 		// like a fullfeed TCP server but is hidden and receive-only.
 		mode := client.Mode(lc.Mode)
+		if lc.Mode == "client" {
+			mode = client.IGate
+		}
 		if l.dupefeed {
 			mode = client.Fullfeed
 			if l.Visible == "" {

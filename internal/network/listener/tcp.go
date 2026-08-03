@@ -112,7 +112,7 @@ type TCPAPRSClient struct {
 	version    string
 	mode       client.Mode
 	filter     string
-	// compiledFilter is the client's compiled per-connection filter (igate
+	// compiledFilter is the client's compiled per-connection filter (client
 	// mode). It is rebuilt whenever the filter string changes (login or a
 	// runtime "#filter" command).
 	compiledFilter *filter.Filter
@@ -387,7 +387,7 @@ type deliverState struct {
 	compiledFilter *filter.Filter
 }
 
-// shouldDeliver decides whether an igate-mode client should receive a packet.
+// shouldDeliver decides whether a client-mode connection should receive a packet.
 // Beyond the configured filter it honours two message-related rules,
 // independent of the filter:
 //   - A message addressed to the client itself or to a station it has recently
@@ -438,7 +438,7 @@ func (c *TCPAPRSClient) messageRouted(snap deliverState, pkt parser.Parsed) bool
 	return c.heard != nil && c.heard.Heard(addr)
 }
 
-// passesFilter applies the effective filter for an igate-mode client. A
+// passesFilter applies the effective filter for a client-mode connection. A
 // listener-level filter (configured on the port) takes precedence over the
 // client's own filter, matching the previous behaviour. It reads only the
 // snapshot, the immutable server reference and the synchronised listener set.
@@ -995,7 +995,7 @@ func (s *TCPAPRSServer) handleLogin(client *TCPAPRSClient, packet string) {
 	client.callSign = callSign
 	client.software = software
 	client.version = version
-	client.setFilter(filterSpec) // compiles the login-supplied filter (igate)
+	client.setFilter(filterSpec) // compiles the login-supplied filter (client mode)
 
 	byPass := aprsutils.Passcode(callSign) == intPasscode
 	byCert := !byPass && verifiedByCert(client.conn, callSign)

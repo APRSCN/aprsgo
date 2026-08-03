@@ -8,8 +8,9 @@ We are still under development. Welcome to contribute!
 
 ## Features
 
-- **Client ports**: TCP full-feed and IGate (client-defined filter) ports, with
-  optional TLS (including client-certificate login) and SCTP (Linux).
+- **Client ports**: TCP full-feed and client (client-defined filter) ports, with
+  optional TLS (including client-certificate login) and SCTP (Linux). The client
+  port mode is named `client` (`igate` is kept as a compatible alias).
 - **Packet submission**: TCP, UDP submit (qAU), and HTTP POST (qAC).
 - **Uplink**: TCP uplink with round-robin failover and exponential-backoff reconnect.
 - **Core peers**: UDP and TCP server-to-server links (per-peer transport, mixable
@@ -72,7 +73,7 @@ server:
     port: 14501          # web status + HTTP submit
   listeners:             # client/submit ports (tcp or udp)
     - { name: "Full Feed", mode: "fullfeed", protocol: "tcp", host: "[::]", port: 10152, visible: "hidden" }
-    - { name: "Client-Defined Filters", mode: "igate", protocol: "tcp", host: "[::]", port: 14580 }
+    - { name: "Client-Defined Filters", mode: "client", protocol: "tcp", host: "[::]", port: 14580 }
   uplinks:               # upstream servers (tcp)
     - { name: "Core Rotate", mode: "full", protocol: "tcp", host: "rotate.aprs.net", port: 10152 }
   peer:                  # core peers (optional; per-peer udp/tcp)

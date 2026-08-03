@@ -9,6 +9,9 @@ WEB_DIR := web
 WEB_DIST := $(WEB_DIR)/dist
 BIN := aprsgo
 DIST_DIR := release
+GOPE_VERSION ?= v1.0.0
+GOPE_BASE_URL ?= https://source.gh.ink/gope
+GOPE_CACHE_DIR ?= .tools
 
 # Version stamp embedded into release archive names.
 VERSION ?= $(shell git describe --tags --always 2>/dev/null || echo dev)
@@ -110,16 +113,36 @@ release-clean:
 release: web release-clean
 	@mkdir -p $(DIST_DIR)
 	@set -e; \
-	for platform in $(PLATFORMS); do \
-		os=$${platform%/*}; arch=$${platform#*/}; \
-		ext=""; \
-		if [ "$$os" = "windows" ]; then ext=".exe"; fi; \
-		name="$(BIN)-$(VERSION)-$$os-$$arch"; \
-		out="$(DIST_DIR)/$$name$$ext"; \
-		echo "==> building $$out"; \
-		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch \
-			go build -trimpath -ldflags "-s -w" -o "$$out" .; \
-	done; \
-	echo "==> release artifacts in $(DIST_DIR)/"; \
-	ls -lh $(DIST_DIR)
+host_system=$$(uname -s | tr '[:upper:]' '[:lower:]'); \
+host_arch=$$(uname -m); \
+case "$$host_arch" in \
+	x86_64) host_arch=amd64 ;; \
+	aarch64|arm64) host_arch=arm64 ;; \
+	i386|i686) host_arch=386 ;; \
+esac; \
+gope_bin="$(GOPE_CACHE_DIR)/GoPE-$(GOPE_VERSION)-$$host_system-$$host_arch"; \
+if [ ! -x "$$gope_bin" ]; then \
+	mkdir -p "$(GOPE_CACHE_DIR)"; \
+	curl -fsSL "$(GOPE_BASE_URL)/GoPE-$(GOPE_VERSION)-$$host_system-$$host_arch" -o "$$gope_bin"; \
+	chmod +x "$$gope_bin"; \
+fi; \
+for platform in $(PLATFORMS); do \
+	os=$${platform%/*}; arch=$${platform#*/}; \
+	ext=""; \
+	if [ "$$os" = "windows" ]; then ext=".exe"; fi; \
+	name="$(BIN)-$(VERSION)-$$os-$$arch"; \
+	out="$(DIST_DIR)/$$name$$ext"; \
+	echo "==> building $$out"; \
+	if [ "$$os" = "windows" ]; then \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags "-s -w" -o "$$out" .; \
+	else \
+		raw_out="$$out.raw"; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags "-s -w" -o "$$raw_out" .; \
+		echo "==> packing $$out"; \
+		"$$gope_bin" -i "$$raw_out" -o "$$out" -s "$$os" -a "$$arch" -r replace -q; \
+		rm -f "$$raw_out"; \
+	fi; \
+done; \
+echo "==> release artifacts in $(DIST_DIR)/"; \
+ls -lh $(DIST_DIR)
 

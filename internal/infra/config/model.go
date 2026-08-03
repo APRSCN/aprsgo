@@ -56,8 +56,9 @@ type StaticConfig struct {
 			Port int    `mapstructure:"port"`
 		} `mapstructure:"status"`
 		// Setting of aprs server
-		// Mode: fullfeed [Everything] / igate [IGate / Client Port] /
-		// dupefeed [Everything incl. duplicates, receive-only]
+		// Mode: fullfeed [Everything] / client [Client-defined filters;
+		// "igate" is a legacy alias] / dupefeed [Everything incl. duplicates,
+		// receive-only]
 		Listeners []ListenerConfig `mapstructure:"listeners"`
 		Uplinks   []struct {
 			Name     string `mapstructure:"name"`

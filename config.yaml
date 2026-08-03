@@ -44,7 +44,7 @@ server:
     host: "[::]"
     port: 14501
   # Setting of aprs server
-  # Mode: fullfeed [Everything] / igate [IGate / Client Port] /
+  # Mode: fullfeed [Everything] / client [Client-defined filters] /
   #       dupefeed [Everything incl. duplicates, receive-only, hidden]
   listeners:
     -
@@ -69,12 +69,12 @@ server:
   #      port: 10152
   #      visible: "hidden"
     - name: "Client-Defined Filters"
-      mode: "igate"
+      mode: "client"
       protocol: "tcp"
       host: "[::]"
       port: 14580
   #    - name: "APRS-IS over TLS"
-  #      mode: "igate"
+  #      mode: "client"
   #      protocol: "tcp"
   #      host: "[::]"
   #      port: 24580
@@ -86,23 +86,23 @@ server:
   #      # login is accepted as verified without a passcode.
   #      client_ca: "certs/client-ca.crt"
   #    - name: "APRS-IS over SCTP (Linux only)"
-  #      mode: "igate"
+  #      mode: "client"
   #      protocol: "sctp"
   #      host: "[::]"
   #      port: 14581
   #    - name: "Client-Defined Filters"
-  #      mode: "igate"
+  #      mode: "client"
   #      protocol: "udp"
   #      host: "[::]"
   #      port: 14580
   #    - name: "350 km from my position"
-  #      mode: "igate"
+  #      mode: "client"
   #      protocol: "tcp"
   #      host: "[::]"
   #      port: 20350
   #      filter: "m/350"
   #    - name: "350 km from my position"
-  #      mode: "igate"
+  #      mode: "client"
   #      protocol: "udp"
   #      host: "[::]"
   #      port: 20350
