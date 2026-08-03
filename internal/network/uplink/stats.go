@@ -55,12 +55,31 @@ var StatsPacketTX *historydb.MapFloat64History
 var StatsBytesRX *historydb.MapFloat64History
 var StatsBytesTX *historydb.MapFloat64History
 
-// stats is the daemon to record stats data
+// windowRate returns the average per-second rate over a window given the
+// cumulative totals at both ends. A zero is returned if the counter went
+// backwards (cannot happen while the process lives, but keeps the maths safe).
+func windowRate(cur, prev uint64, elapsed float64) float64 {
+	if cur < prev || elapsed <= 0 {
+		return 0
+	}
+	return float64(cur-prev) / elapsed
+}
+
+// stats is the daemon to record stats data. Each sample is the average rate
+// over the whole window since the previous sample (cumulative-counter delta
+// divided by elapsed time), not the instantaneous 1-second rate at the tick.
+// Sampling the instantaneous rate made the charts dip to zero whenever the
+// tick happened to land on a quiet second.
 func stats() {
 	defer mgrWG.Done()
 	stop := currentStop() // capture locally; Reload re-arms the package var
 	ticker := time.NewTicker(1 * time.Minute)
 	defer ticker.Stop()
+
+	// Window bookkeeping: totals and wall clock at the previous sample.
+	last := Stats.Snapshot()
+	lastAt := time.Now()
+
 	for {
 		select {
 		case <-stop:
@@ -71,22 +90,26 @@ func stats() {
 			key := float64(now.UnixNano()) / 1e9
 
 			snap := Stats.Snapshot()
+			elapsed := now.Sub(lastAt).Seconds()
 
 			// Record packet rx rate
-			StatsPacketRX.Record(key, float64(snap.RecvPacketRate))
+			StatsPacketRX.Record(key, windowRate(snap.ReceivedPackets, last.ReceivedPackets, elapsed))
 			StatsPacketRX.ClearByKey(statsRetention.Seconds())
 
 			// Record bytes rx rate
-			StatsBytesRX.Record(key, float64(snap.RecvByteRate))
+			StatsBytesRX.Record(key, windowRate(snap.ReceivedBytes, last.ReceivedBytes, elapsed))
 			StatsBytesRX.ClearByKey(statsRetention.Seconds())
 
 			// Record packet tx rate
-			StatsPacketTX.Record(key, float64(snap.SendPacketRate))
+			StatsPacketTX.Record(key, windowRate(snap.SentPackets, last.SentPackets, elapsed))
 			StatsPacketTX.ClearByKey(statsRetention.Seconds())
 
 			// Record bytes tx rate
-			StatsBytesTX.Record(key, float64(snap.SendByteRate))
+			StatsBytesTX.Record(key, windowRate(snap.SentBytes, last.SentBytes, elapsed))
 			StatsBytesTX.ClearByKey(statsRetention.Seconds())
+
+			last = snap
+			lastAt = now
 		}
 	}
 }

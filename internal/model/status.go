@@ -103,6 +103,15 @@ type ReturnClient struct {
 	BytesTXRate  uint64    `json:"bytes_tx_rate"`
 }
 
+// ReturnClientList is one page of the connected-client list, in a stable
+// caller-requested order.
+type ReturnClientList struct {
+	Total    int             `json:"total"`     // clients across all pages
+	Page     int             `json:"page"`      // 1-based page number
+	PageSize int             `json:"page_size"` // rows per page
+	Clients  []*ReturnClient `json:"clients"`
+}
+
 // ReturnTotals aggregates process-wide counters for the status page.
 type ReturnTotals struct {
 	// Connected client count and process uptime context.
@@ -127,12 +136,13 @@ type ReturnTotals struct {
 	PositionCache int `json:"position_cache"`
 }
 
-// ReturnStatus provides a struct to return status of server
+// ReturnStatus provides a struct to return status of server. The connected
+// client list is intentionally not part of this payload: it can be large, so
+// it is served paginated by GET /api/clients instead.
 type ReturnStatus struct {
 	Server    ReturnServer      `json:"server"`
 	Totals    ReturnTotals      `json:"totals"`
 	Uplink    *ReturnUplink     `json:"uplink"`
 	Peers     []*ReturnPeer     `json:"peers"`
 	Listeners []*ReturnListener `json:"listeners"`
-	Clients   []*ReturnClient   `json:"clients"`
 }

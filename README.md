@@ -89,8 +89,9 @@ generated `config.yaml` (see the commented examples there).
 | Method | Path           | Description                          |
 |--------|----------------|--------------------------------------|
 | GET    | `/api/ping`    | Health check                         |
-| GET    | `/api/status`  | Server / uplink / listeners / clients|
-| GET    | `/api/stats`   | Time-series statistics               |
+| GET    | `/api/status`  | Server / uplink / listeners          |
+| GET    | `/api/clients` | Connected clients, paginated (`page`, `page_size` ≤ 500, default 20; `sort`, `order=asc\|desc`; default sort `uptime asc` for a stable order) |
+| GET    | `/api/stats`   | Time-series statistics (windowed-average rates) |
 | POST   | `/` `/api/submit` | APRS packet submit (octet-stream) |
 | GET    | `/`            | Web status dashboard                 |
 

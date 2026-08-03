@@ -102,36 +102,6 @@ func Status(c fiber.Ctx) error {
 		})
 	}
 
-	// Get clients
-	clients := make([]*model.ReturnClient, 0)
-	for _, v := range listener.ClientsSnapshot() {
-		clients = append(clients, &model.ReturnClient{
-			At:           v.At,
-			Port:         v.Port,
-			ID:           v.ID,
-			Verified:     v.Verified,
-			Addr:         v.Addr,
-			Uptime:       v.Uptime,
-			Last:         v.Last,
-			LastTX:       v.LastTX,
-			Software:     v.Software,
-			Version:      v.Version,
-			Filter:       v.Filter,
-			OutQ:         v.OutQ,
-			MsgRcpts:     v.MsgRcpts,
-			PacketRX:     v.Stats.ReceivedPackets,
-			PacketRXDup:  v.Stats.ReceivedDups,
-			PacketRXErr:  v.Stats.ReceivedErrors,
-			PacketRXRate: v.Stats.RecvPacketRate,
-			PacketTX:     v.Stats.SentPackets,
-			PacketTXRate: v.Stats.SendPacketRate,
-			BytesRX:      v.Stats.ReceivedBytes,
-			BytesRXRate:  v.Stats.RecvByteRate,
-			BytesTX:      v.Stats.SentBytes,
-			BytesTXRate:  v.Stats.SendByteRate,
-		})
-	}
-
 	// Get core peers
 	peers := make([]*model.ReturnPeer, 0)
 	for _, p := range peer.List() {
@@ -183,6 +153,5 @@ func Status(c fiber.Ctx) error {
 		Uplink:    up,
 		Peers:     peers,
 		Listeners: listeners,
-		Clients:   clients,
 	})
 }

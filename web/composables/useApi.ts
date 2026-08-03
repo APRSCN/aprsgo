@@ -1,4 +1,4 @@
-import type { ApiEnvelope, Status, Stats } from '~/types/api'
+import type { ApiEnvelope, Status, Stats, ClientList } from '~/types/api'
 
 // useApi exposes typed fetchers for the status and stats endpoints. All calls
 // are client-side (the page is a static bundle served by the Go server), so we
@@ -14,5 +14,6 @@ export function useApi() {
   return {
     getStatus: () => get<Status>('/status'),
     getStats: (query?: Record<string, string>) => get<Stats>('/stats', query),
+    getClients: (query?: Record<string, string>) => get<ClientList>('/clients', query),
   }
 }

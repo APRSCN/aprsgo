@@ -130,12 +130,21 @@ export interface Totals {
   position_cache: number
 }
 
+// Status no longer carries the client list: it can be large, so it is served
+// paginated by GET /api/clients (see ClientList).
 export interface Status {
   server: ServerInfo
   totals: Totals
   uplink: Uplink | null
   peers: Peer[]
   listeners: Listener[]
+}
+
+// ClientList is one page of the connected-client list.
+export interface ClientList {
+  total: number
+  page: number
+  page_size: number
   clients: ClientInfo[]
 }
 

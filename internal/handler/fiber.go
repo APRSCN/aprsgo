@@ -58,7 +58,7 @@ func fiberAPP(webFS fs.FS) *fiber.App {
 	// Use global logger
 	app.Use(fiberzap.New(fiberzap.Config{
 		Logger:   logger.L,
-		SkipURIs: []string{"/api/ping", "/api/status", "/api/stats"},
+		SkipURIs: []string{"/api/ping", "/api/status", "/api/stats", "/api/clients"},
 		Fields:   []string{"ip", "ips", "latency", "status", "method", "url", "requestId", "ua"},
 		FieldsFunc: func(c fiber.Ctx) []zap.Field {
 			return []zap.Field{
@@ -96,6 +96,7 @@ func registerAPI(app *fiber.App) {
 		})
 	})
 	api.Get("/status", Status)
+	api.Get("/clients", Clients)
 	api.Get("/stats", Stats)
 }
 
@@ -132,7 +133,7 @@ func Run(webFS fs.FS) *fiber.App {
 	// after one), then serve on it.
 	ln, err := upgrade.ListenTCP(addr)
 	if err != nil {
-		logger.L.Error("Failed to bind HTTP listener", zap.Error(err))
+		logger.L.Fatal("Failed to bind HTTP listener", zap.Error(err))
 		return app
 	}
 

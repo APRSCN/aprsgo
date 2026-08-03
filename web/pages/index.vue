@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Status, Stats, Series } from '~/types/api'
+import type { Status, Stats, Series, ClientList } from '~/types/api'
 
 const api = useApi()
 const { t, locale, locales, setLocale } = useI18n()
@@ -12,10 +12,21 @@ type LocaleOption = {
 
 const status = ref<Status | null>(null)
 const stats = ref<Stats | null>(null)
+const clientList = ref<ClientList | null>(null)
 const error = ref<string>('')
+const clientsError = ref<string>('')
 const loading = ref(true)
 let statusTimer: ReturnType<typeof setInterval> | null = null
 let statsTimer: ReturnType<typeof setInterval> | null = null
+
+// Client-list pagination and sorting (server-side). The default order —
+// uptime ascending, i.e. longest-connected first — is stable across
+// refreshes: rows keep their position and new connections append at the end.
+const clientPage = ref(1)
+const clientPageSize = ref(20)
+const clientSort = ref('uptime')
+const clientOrder = ref<'asc' | 'desc'>('asc')
+let clientReqSeq = 0
 
 async function refreshStatus() {
   try {
@@ -25,6 +36,27 @@ async function refreshStatus() {
     error.value = e?.message || 'failed to load status'
   } finally {
     loading.value = false
+  }
+}
+
+async function refreshClients() {
+  const seq = ++clientReqSeq
+  try {
+    const res = await api.getClients({
+      page: String(clientPage.value),
+      page_size: String(clientPageSize.value),
+      sort: clientSort.value,
+      order: clientOrder.value,
+    })
+    if (seq !== clientReqSeq) return // superseded by a newer request
+    clientList.value = res
+    // The server clamps out-of-range pages (e.g. after clients disconnect);
+    // follow it so the pager stays in sync.
+    if (res.page !== clientPage.value) clientPage.value = res.page
+    clientsError.value = ''
+  } catch (e: any) {
+    if (seq !== clientReqSeq) return
+    clientsError.value = e?.message || 'failed to load clients'
   }
 }
 
@@ -38,8 +70,12 @@ async function refreshStats() {
 
 onMounted(() => {
   refreshStatus()
+  refreshClients()
   refreshStats()
-  statusTimer = setInterval(refreshStatus, 3000)
+  statusTimer = setInterval(() => {
+    refreshStatus()
+    refreshClients()
+  }, 3000)
   statsTimer = setInterval(refreshStats, 60000)
 })
 
@@ -48,12 +84,32 @@ onUnmounted(() => {
   if (statsTimer) clearInterval(statsTimer)
 })
 
+// Refetch as soon as the pager or sort changes (the 3s timer keeps the
+// current page fresh in between).
+watch([clientPage, clientPageSize, clientSort, clientOrder], () => {
+  refreshClients()
+})
+
+function onClientSortChange({ prop, order }: { prop: string; order: 'ascending' | 'descending' | null }) {
+  if (!order) {
+    // Sort cleared: back to the stable default order.
+    clientSort.value = 'uptime'
+    clientOrder.value = 'asc'
+  } else {
+    clientSort.value = prop
+    clientOrder.value = order === 'descending' ? 'desc' : 'asc'
+  }
+  clientPage.value = 1
+}
+
 const server = computed(() => status.value?.server)
 const uplink = computed(() => status.value?.uplink)
 const peers = computed(() => status.value?.peers ?? [])
 const listeners = computed(() => status.value?.listeners ?? [])
-const clients = computed(() => status.value?.clients ?? [])
+const clients = computed(() => clientList.value?.clients ?? [])
+const clientTotal = computed(() => clientList.value?.total ?? 0)
 const totals = computed(() => status.value?.totals)
+const displayError = computed(() => error.value || clientsError.value)
 const totalClients = computed(() =>
   listeners.value.reduce((s, l) => s + (l.online_client || 0), 0),
 )
@@ -160,7 +216,7 @@ function onLocaleChange(code: string) {
       </div>
     </header>
 
-    <el-alert v-if="error" :title="error" type="error" show-icon class="mb-4" />
+    <el-alert v-if="displayError" :title="displayError" type="error" show-icon class="mb-4" />
 
     <div v-loading="loading">
       <!-- Summary cards -->
@@ -285,56 +341,74 @@ function onLocaleChange(code: string) {
         </el-table>
       </el-card>
 
-      <!-- Clients -->
+      <!-- Clients (paginated server-side; sorted stably so rows don't jump) -->
       <el-card shadow="never">
-        <template #header><span class="font-medium">{{ t('clients.title', { n: clients.length }) }}</span></template>
-        <el-table :data="clients" size="small" stripe max-height="600">
-          <el-table-column :label="t('clients.port')" width="70" prop="port" />
-          <el-table-column :label="t('clients.username')" min-width="120">
+        <template #header><span class="font-medium">{{ t('clients.title', { n: clientTotal }) }}</span></template>
+        <el-table
+          :data="clients"
+          size="small"
+          stripe
+          max-height="600"
+          :default-sort="{ prop: 'uptime', order: 'ascending' }"
+          @sort-change="onClientSortChange"
+        >
+          <el-table-column :label="t('clients.port')" width="80" prop="port" sortable="custom" />
+          <el-table-column :label="t('clients.username')" min-width="120" prop="id" sortable="custom">
             <template #default="{ row }">
               <a v-if="isServerSoftware(row.software)" :href="serverStatusLink(row.addr)" target="_blank" class="text-blue-600 hover:underline">{{ row.id }}</a>
               <a v-else :href="callsignLink(row.id)" target="_blank" class="text-gray-700 hover:underline">{{ row.id }}</a>
             </template>
           </el-table-column>
-          <el-table-column prop="addr" :label="t('clients.address')" min-width="160" />
-          <el-table-column :label="t('clients.verified')" width="90">
+          <el-table-column prop="addr" :label="t('clients.address')" min-width="160" sortable="custom" />
+          <el-table-column :label="t('clients.verified')" width="100" prop="verified" sortable="custom">
             <template #default="{ row }">
               <el-tag :type="row.verified ? 'success' : 'info'" size="small">{{ row.verified ? t('clients.yes') : t('clients.no') }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column :label="t('clients.up')" width="100">
+          <el-table-column :label="t('clients.up')" width="110" prop="uptime" sortable="custom">
             <template #default="{ row }">{{ timeAgo(row.uptime) }}</template>
           </el-table-column>
-          <el-table-column :label="t('clients.lastIn')" width="100">
+          <el-table-column :label="t('clients.lastIn')" width="110" prop="last" sortable="custom">
             <template #default="{ row }">{{ timeAgo(row.last) }}</template>
           </el-table-column>
-          <el-table-column :label="t('clients.lastOut')" width="100">
+          <el-table-column :label="t('clients.lastOut')" width="110" prop="last_tx" sortable="custom">
             <template #default="{ row }">{{ timeAgo(row.last_tx) }}</template>
           </el-table-column>
-          <el-table-column :label="t('clients.software')" min-width="150">
+          <el-table-column :label="t('clients.software')" min-width="150" prop="software" sortable="custom">
             <template #default="{ row }">
               <span :class="{ 'font-medium text-blue-700': isServerSoftware(row.software) }">{{ row.software }} {{ row.version }}</span>
             </template>
           </el-table-column>
-          <el-table-column :label="t('clients.pktsTx')" width="90">
+          <el-table-column :label="t('clients.pktsTx')" width="100" prop="packet_tx" sortable="custom">
             <template #default="{ row }">{{ formatNumber(row.packet_tx) }}</template>
           </el-table-column>
-          <el-table-column :label="t('clients.pktsRxDupErr')" width="150">
+          <el-table-column :label="t('clients.pktsRxDupErr')" width="160" prop="packet_rx" sortable="custom">
             <template #default="{ row }">{{ formatNumber(row.packet_rx) }} / {{ formatNumber(row.packet_rx_dup) }} / {{ formatNumber(row.packet_rx_err) }}</template>
           </el-table-column>
-          <el-table-column :label="t('clients.bytesTx')" width="100">
+          <el-table-column :label="t('clients.bytesTx')" width="110" prop="bytes_tx" sortable="custom">
             <template #default="{ row }">{{ formatBytes(row.bytes_tx) }}</template>
           </el-table-column>
-          <el-table-column :label="t('clients.bytesRx')" width="100">
+          <el-table-column :label="t('clients.bytesRx')" width="110" prop="bytes_rx" sortable="custom">
             <template #default="{ row }">{{ formatBytes(row.bytes_rx) }}</template>
           </el-table-column>
           <el-table-column :label="t('clients.txRxRate')" width="150">
             <template #default="{ row }">{{ formatRate(row.bytes_tx_rate) }} / {{ formatRate(row.bytes_rx_rate) }}</template>
           </el-table-column>
-          <el-table-column :label="t('clients.outQ')" width="80" prop="out_q" />
-          <el-table-column :label="t('clients.msgRcpts')" width="90" prop="msg_rcpts" />
-          <el-table-column prop="filter" :label="t('clients.filter')" min-width="140" />
+          <el-table-column :label="t('clients.outQ')" width="90" prop="out_q" sortable="custom" />
+          <el-table-column :label="t('clients.msgRcpts')" width="100" prop="msg_rcpts" sortable="custom" />
+          <el-table-column prop="filter" :label="t('clients.filter')" min-width="140" sortable="custom" />
         </el-table>
+        <div class="mt-3 flex justify-end">
+          <el-pagination
+            v-model:current-page="clientPage"
+            v-model:page-size="clientPageSize"
+            :total="clientTotal"
+            :page-sizes="[20, 50, 100, 200]"
+            layout="total, sizes, prev, pager, next, jumper"
+            size="small"
+            background
+          />
+        </div>
       </el-card>
     </div>
 
