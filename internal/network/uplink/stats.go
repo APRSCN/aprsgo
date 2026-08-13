@@ -8,7 +8,16 @@ import (
 	"github.com/APRSCN/aprsgo/internal/pkg/historydb"
 )
 
-const statsRetention = 72 * time.Hour
+const (
+	statsRetention = 72 * time.Hour
+	// statsInterval is the sampling period of the history series.
+	statsInterval = 1 * time.Minute
+	// staleWindow is the longest window still worth averaging. A longer one
+	// means the sampler was not running for part of it (a SIGHUP reload, a
+	// suspended process, a stalled scheduler), so the average would be spread
+	// over time nobody measured: record a gap instead.
+	staleWindow = 2 * statsInterval
+)
 
 // Stats holds the uplink's cumulative counters and per-second rates. It uses
 // the shared atomic Counters type so the receive/send handlers, the rate
@@ -33,7 +42,9 @@ func LastTime() time.Time {
 	return time.Time{}
 }
 
-// rate refreshes the per-second rate fields once a second.
+// rate refreshes the published per-second rate fields. It ticks once a second
+// so the cumulative totals behind Snapshot stay fresh; the rates themselves
+// are only recomputed when an averaging window closes (see model.RateWindow).
 func rate() {
 	defer mgrWG.Done()
 	stop := currentStop() // capture locally; Reload re-arms the package var
@@ -50,35 +61,61 @@ func rate() {
 	}
 }
 
-var StatsPacketRX *historydb.MapFloat64History
-var StatsPacketTX *historydb.MapFloat64History
-var StatsBytesRX *historydb.MapFloat64History
-var StatsBytesTX *historydb.MapFloat64History
+var StatsPacketRX *historydb.Series
+var StatsPacketTX *historydb.Series
+var StatsBytesRX *historydb.Series
+var StatsBytesTX *historydb.Series
 
 // windowRate returns the average per-second rate over a window given the
-// cumulative totals at both ends. A zero is returned if the counter went
-// backwards (cannot happen while the process lives, but keeps the maths safe).
-func windowRate(cur, prev uint64, elapsed float64) float64 {
+// cumulative totals at both ends. ok is false when the counter went backwards
+// (a reset or wrap), meaning the window carries no usable value.
+func windowRate(cur, prev uint64, elapsed float64) (value float64, ok bool) {
 	if cur < prev || elapsed <= 0 {
-		return 0
+		return 0, false
 	}
-	return float64(cur-prev) / elapsed
+	return float64(cur-prev) / elapsed, true
 }
 
-// stats is the daemon to record stats data. Each sample is the average rate
-// over the whole window since the previous sample (cumulative-counter delta
-// divided by elapsed time), not the instantaneous 1-second rate at the tick.
-// Sampling the instantaneous rate made the charts dip to zero whenever the
-// tick happened to land on a quiet second.
+// recordRate appends one sample to s: the window's average rate, or a gap when
+// the window is unusable. A gap keeps "we could not measure" distinct from a
+// measured zero — an uplink that is down is not an uplink that is idle.
+func recordRate(s *historydb.Series, cur, prev uint64, elapsed float64, usable bool) {
+	value, ok := windowRate(cur, prev, elapsed)
+	if !usable || !ok {
+		s.RecordGap()
+		return
+	}
+	s.Record(value)
+}
+
+// Sampling bookkeeping for stats(): the totals and wall clock at the previous
+// sample. These are package-level so a SIGHUP reload — which stops and
+// restarts the goroutine — continues the same measurement window instead of
+// silently dropping the minute the reload happened in. The counters themselves
+// survive a reload, so a window that spans one is still a real measurement.
+// Stop waits for the old goroutine before a new one starts, so only one
+// goroutine ever touches them.
+var (
+	statsLast   model.Statistics
+	statsLastAt time.Time
+)
+
+// stats is the daemon to record stats data. It samples once a statsInterval,
+// and each sample is the average per-second rate over that whole window
+// (cumulative-counter delta divided by the window length), not the
+// instantaneous rate at the tick — the same figure the status page publishes.
 func stats() {
 	defer mgrWG.Done()
 	stop := currentStop() // capture locally; Reload re-arms the package var
-	ticker := time.NewTicker(1 * time.Minute)
+	ticker := time.NewTicker(statsInterval)
 	defer ticker.Stop()
 
-	// Window bookkeeping: totals and wall clock at the previous sample.
-	last := Stats.Snapshot()
-	lastAt := time.Now()
+	// First start only: open the window here. A restart keeps the window it
+	// inherited.
+	if statsLastAt.IsZero() {
+		statsLast = Stats.Snapshot()
+		statsLastAt = time.Now()
+	}
 
 	for {
 		select {
@@ -87,29 +124,24 @@ func stats() {
 		case <-ticker.C:
 			// Get time now
 			now := time.Now()
-			key := float64(now.UnixNano()) / 1e9
 
 			snap := Stats.Snapshot()
-			elapsed := now.Sub(lastAt).Seconds()
+			elapsed := now.Sub(statsLastAt)
 
-			// Record packet rx rate
-			StatsPacketRX.Record(key, windowRate(snap.ReceivedPackets, last.ReceivedPackets, elapsed))
-			StatsPacketRX.ClearByKey(statsRetention.Seconds())
+			// The window is only usable if an uplink was actually connected
+			// and the sampler kept up with its own interval.
+			uc := GetClient()
+			usable := uc != nil && uc.Up() && elapsed <= staleWindow
 
-			// Record bytes rx rate
-			StatsBytesRX.Record(key, windowRate(snap.ReceivedBytes, last.ReceivedBytes, elapsed))
-			StatsBytesRX.ClearByKey(statsRetention.Seconds())
+			// Record packet and byte rates, rx and tx
+			secs := elapsed.Seconds()
+			recordRate(StatsPacketRX, snap.ReceivedPackets, statsLast.ReceivedPackets, secs, usable)
+			recordRate(StatsBytesRX, snap.ReceivedBytes, statsLast.ReceivedBytes, secs, usable)
+			recordRate(StatsPacketTX, snap.SentPackets, statsLast.SentPackets, secs, usable)
+			recordRate(StatsBytesTX, snap.SentBytes, statsLast.SentBytes, secs, usable)
 
-			// Record packet tx rate
-			StatsPacketTX.Record(key, windowRate(snap.SentPackets, last.SentPackets, elapsed))
-			StatsPacketTX.ClearByKey(statsRetention.Seconds())
-
-			// Record bytes tx rate
-			StatsBytesTX.Record(key, windowRate(snap.SentBytes, last.SentBytes, elapsed))
-			StatsBytesTX.ClearByKey(statsRetention.Seconds())
-
-			last = snap
-			lastAt = now
+			statsLast = snap
+			statsLastAt = now
 		}
 	}
 }

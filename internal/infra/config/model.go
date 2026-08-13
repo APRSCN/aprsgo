@@ -5,7 +5,8 @@ type StaticConfig struct {
 		// Buff size setting (KB)
 		BuffSize int `mapstructure:"buff_size"`
 		// Custom processor name
-		// Only available when we can not get CPU info
+		// Only used when we can not get CPU info; when this is empty too, a
+		// generic architecture-based name is shown (e.g. "Loong64 Processor")
 		Model string `mapstructure:"model"`
 		// Your server ID
 		ID string `mapstructure:"id"`

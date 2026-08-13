@@ -1126,7 +1126,10 @@ func (s *TCPAPRSServer) updateServerSendStats(packets uint64, bytes uint64) {
 	globalStats.AddSentBytes(bytes)
 }
 
-// updateStats updates server statistics rates every second
+// updateStats republishes the listener's statistics once a second so the
+// cumulative totals on the status page stay live. The per-second rates inside
+// them are recomputed by UpdateRates only when an averaging window closes, so
+// they are minute averages rather than one-second jitter.
 func (s *TCPAPRSServer) updateStats() {
 	ticker := time.NewTicker(1 * time.Second)
 	defer ticker.Stop()

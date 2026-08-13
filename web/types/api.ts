@@ -148,7 +148,12 @@ export interface ClientList {
   clients: ClientInfo[]
 }
 
-export type Series = [number, number][]
+// Series is a [unix seconds, value] pair list sampled once a minute. Traffic
+// series carry the average per-second rate over that minute, memory carries the
+// process RSS in MB. A null value marks a sample the server could not measure
+// (uplink down, counter reset, sampler stalled) — charts must break the line
+// there rather than draw a zero.
+export type Series = [number, number | null][]
 
 export interface Stats {
   memory: Series

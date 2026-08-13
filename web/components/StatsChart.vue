@@ -14,19 +14,20 @@ let echarts: any = null
 
 function buildOption() {
   const seriesData = (props.data || [])
-    .map((d) => [new Date(d[0] * 1000), d[1]] as [Date, number])
+    .map((d) => [new Date(d[0] * 1000), d[1]] as [Date, number | null])
     .sort((a, b) => a[0].getTime() - b[0].getTime())
 
   const fmt = props.valueFormatter
   return {
     tooltip: {
       trigger: 'axis',
-      formatter: fmt
-        ? (params: any) => {
-            const p = params[0]
-            return `${p.axisValueLabel}<br/>${p.marker}${props.title}: ${fmt(p.value[1])}`
-          }
-        : undefined,
+      formatter: (params: any) => {
+        const p = params[0]
+        const v = p.value[1]
+        // null marks a sample the server could not measure.
+        const shown = v == null ? '—' : fmt ? fmt(v) : v
+        return `${p.axisValueLabel}<br/>${p.marker}${props.title}: ${shown}`
+      },
     },
     grid: { left: '3%', right: '4%', bottom: 60, containLabel: true },
     xAxis: { type: 'time', boundaryGap: false },

@@ -45,6 +45,11 @@ func Status(c fiber.Ctx) error {
 	if cpuModel == "" {
 		cpuModel = config.Get().Server.Model
 	}
+	if cpuModel == "" {
+		// Neither detected nor configured: show a generic name built from the
+		// architecture (e.g. "Loong64 Processor") rather than nothing at all.
+		cpuModel = utils.DefaultProcessorName()
+	}
 
 	// Get uplink
 	var up *model.ReturnUplink = nil

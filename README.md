@@ -26,7 +26,9 @@ We are still under development. Welcome to contribute!
   peers are detected and dropped.
 - **Web status page**: a Nuxt SSG dashboard (ElementPlus + Tailwind), embedded into the
   binary and served from memory — single-binary deployment.
-- **Stats**: lock-free atomic counters, per-second rates and 30-day time series.
+- **Stats**: lock-free atomic counters and one rate definition everywhere — the
+  average over the last minute — served both live and as fixed-size ring-buffer
+  time series (72-hour retention) that break the line where data is missing.
 
 The reusable APRS algorithms (parser, filter, qConstruct, passcode, distance, base91,
 client) live in the companion module [`aprsutils`](https://github.com/APRSCN/aprsutils);
@@ -92,7 +94,7 @@ generated `config.yaml` (see the commented examples there).
 | GET    | `/api/ping`    | Health check                         |
 | GET    | `/api/status`  | Server / uplink / listeners          |
 | GET    | `/api/clients` | Connected clients, paginated (`page`, `page_size` ≤ 500, default 20; `sort`, `order=asc\|desc`; default sort `uptime asc` for a stable order) |
-| GET    | `/api/stats`   | Time-series statistics (windowed-average rates) |
+| GET    | `/api/stats`   | Time-series statistics (minute averages; `null` = no data) |
 | POST   | `/` `/api/submit` | APRS packet submit (octet-stream) |
 | GET    | `/`            | Web status dashboard                 |
 

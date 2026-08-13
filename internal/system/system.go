@@ -28,13 +28,21 @@ func Snapshot() model.SystemStatus {
 	return model.SystemStatus{}
 }
 
-var StatsMemory *historydb.MapFloat64History
+var StatsMemory *historydb.Series
 
-const statsRetention = 72 * time.Hour
+const (
+	statsRetention = 72 * time.Hour
+	// statsInterval is the sampling period of the memory history series.
+	statsInterval = 1 * time.Minute
+	// staleWindow is the longest gap between samples still treated as normal
+	// pacing; a longer one means the daemon was stalled or the process was
+	// suspended, and the series records a gap for the time it could not see.
+	staleWindow = 2 * statsInterval
+)
 
 // Daemon is the system daemon
 func Daemon() {
-	lastHistoryDBRecord := time.Now().Add(-1 * time.Minute)
+	lastHistoryDBRecord := time.Now().Add(-1 * statsInterval)
 
 	for {
 		// Get time now
@@ -101,12 +109,16 @@ func Daemon() {
 		}
 		status.Store(&snap)
 
-		if now.Sub(lastHistoryDBRecord) >= time.Minute {
-			// Record new data
-			StatsMemory.Record(float64(now.UnixNano())/1e9, snap.Memory.Self)
-
-			// ClearByValue expired data
-			StatsMemory.ClearByKey(statsRetention.Seconds())
+		if since := now.Sub(lastHistoryDBRecord); since >= statsInterval {
+			if since > staleWindow {
+				// The daemon did not run for part of the interval, so nothing
+				// is known about it: break the line rather than implying the
+				// last value held all along.
+				StatsMemory.RecordGap()
+			} else {
+				// Record new data
+				StatsMemory.Record(snap.Memory.Self)
+			}
 
 			lastHistoryDBRecord = time.Now()
 		}
@@ -116,7 +128,7 @@ func Daemon() {
 // Init inits system daemon
 func Init() {
 	// Init stats
-	StatsMemory = historydb.NewMapFloat64History()
+	StatsMemory = historydb.NewSeries(statsRetention, statsInterval)
 
 	// Start daemon
 	go Daemon()

@@ -88,9 +88,10 @@ func (s *UDPSubmitServer) serve() {
 	}
 }
 
-// updateStats recomputes the per-second rates once a second and publishes a
-// snapshot to the listener entry, mirroring the TCP server so the status page
-// shows non-zero UDP submit rates.
+// updateStats republishes a statistics snapshot to the listener entry once a
+// second, mirroring the TCP server so the status page shows non-zero UDP
+// submit counters. The rates inside the snapshot are averages over
+// model.RateWindow, recomputed when a window closes.
 func (s *UDPSubmitServer) updateStats() {
 	defer s.wg.Done()
 	ticker := time.NewTicker(1 * time.Second)

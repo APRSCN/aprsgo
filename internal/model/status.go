@@ -40,13 +40,13 @@ type ReturnUplink struct {
 	PacketRX     uint64          `json:"packet_rx"`
 	PacketRXDup  uint64          `json:"packet_rx_dup"`
 	PacketRXErr  uint64          `json:"packet_rx_err"`
-	PacketRXRate uint64          `json:"packet_rx_rate"`
+	PacketRXRate float64         `json:"packet_rx_rate"`
 	PacketTX     uint64          `json:"packet_tx"`
-	PacketTXRate uint64          `json:"packet_tx_rate"`
+	PacketTXRate float64         `json:"packet_tx_rate"`
 	BytesRX      uint64          `json:"bytes_rx"`
-	BytesRXRate  uint64          `json:"bytes_rx_rate"`
+	BytesRXRate  float64         `json:"bytes_rx_rate"`
 	BytesTX      uint64          `json:"bytes_tx"`
-	BytesTXRate  uint64          `json:"bytes_tx_rate"`
+	BytesTXRate  float64         `json:"bytes_tx_rate"`
 }
 
 // ReturnPeer is core-peer info. A peer is a symmetric two-way server link.
@@ -58,22 +58,22 @@ type ReturnPeer struct {
 
 // ReturnListener provides a struct to return listener info
 type ReturnListener struct {
-	Name         string `json:"name"`
-	Mode         string `json:"mode"`
-	Protocol     string `json:"protocol"`
-	Host         string `json:"host"`
-	Port         int    `json:"port"`
-	Filter       string `json:"filter"`
-	OnlineClient int    `json:"online_client"`
-	PeakClient   int    `json:"peak_client"`
-	PacketRX     uint64 `json:"packet_rx"`
-	PacketRXRate uint64 `json:"packet_rx_rate"`
-	PacketTX     uint64 `json:"packet_tx"`
-	PacketTXRate uint64 `json:"packet_tx_rate"`
-	BytesRX      uint64 `json:"bytes_rx"`
-	BytesRXRate  uint64 `json:"bytes_rx_rate"`
-	BytesTX      uint64 `json:"bytes_tx"`
-	BytesTXRate  uint64 `json:"bytes_tx_rate"`
+	Name         string  `json:"name"`
+	Mode         string  `json:"mode"`
+	Protocol     string  `json:"protocol"`
+	Host         string  `json:"host"`
+	Port         int     `json:"port"`
+	Filter       string  `json:"filter"`
+	OnlineClient int     `json:"online_client"`
+	PeakClient   int     `json:"peak_client"`
+	PacketRX     uint64  `json:"packet_rx"`
+	PacketRXRate float64 `json:"packet_rx_rate"`
+	PacketTX     uint64  `json:"packet_tx"`
+	PacketTXRate float64 `json:"packet_tx_rate"`
+	BytesRX      uint64  `json:"bytes_rx"`
+	BytesRXRate  float64 `json:"bytes_rx_rate"`
+	BytesTX      uint64  `json:"bytes_tx"`
+	BytesTXRate  float64 `json:"bytes_tx_rate"`
 }
 
 // ReturnClient provides a struct to return client info
@@ -94,13 +94,13 @@ type ReturnClient struct {
 	PacketRX     uint64    `json:"packet_rx"`
 	PacketRXDup  uint64    `json:"packet_rx_dup"`
 	PacketRXErr  uint64    `json:"packet_rx_err"`
-	PacketRXRate uint64    `json:"packet_rx_rate"`
+	PacketRXRate float64   `json:"packet_rx_rate"`
 	PacketTX     uint64    `json:"packet_tx"`
-	PacketTXRate uint64    `json:"packet_tx_rate"`
+	PacketTXRate float64   `json:"packet_tx_rate"`
 	BytesRX      uint64    `json:"bytes_rx"`
-	BytesRXRate  uint64    `json:"bytes_rx_rate"`
+	BytesRXRate  float64   `json:"bytes_rx_rate"`
 	BytesTX      uint64    `json:"bytes_tx"`
-	BytesTXRate  uint64    `json:"bytes_tx_rate"`
+	BytesTXRate  float64   `json:"bytes_tx_rate"`
 }
 
 // ReturnClientList is one page of the connected-client list, in a stable
@@ -123,11 +123,11 @@ type ReturnTotals struct {
 	BytesRX  uint64 `json:"bytes_rx"`
 	BytesTX  uint64 `json:"bytes_tx"`
 
-	// Per-second rates.
-	PacketRXRate uint64 `json:"packet_rx_rate"`
-	PacketTXRate uint64 `json:"packet_tx_rate"`
-	BytesRXRate  uint64 `json:"bytes_rx_rate"`
-	BytesTXRate  uint64 `json:"bytes_tx_rate"`
+	// Per-second rates, averaged over RateWindow.
+	PacketRXRate float64 `json:"packet_rx_rate"`
+	PacketTXRate float64 `json:"packet_tx_rate"`
+	BytesRXRate  float64 `json:"bytes_rx_rate"`
+	BytesTXRate  float64 `json:"bytes_tx_rate"`
 
 	// Duplicate packets dropped.
 	Dupes uint64 `json:"dupes"`

@@ -16,11 +16,11 @@ type Statistics struct {
 	SentBytes       uint64 `json:"sent_bytes"`
 	ReceivedBytes   uint64 `json:"received_bytes"`
 
-	// Rates (packets per second)
-	SendPacketRate uint64 `json:"send_packet_rate"`
-	RecvPacketRate uint64 `json:"recv_packet_rate"`
-	SendByteRate   uint64 `json:"send_byte_rate"`
-	RecvByteRate   uint64 `json:"recv_byte_rate"`
+	// Rates (packets or bytes per second, averaged over RateWindow)
+	SendPacketRate float64 `json:"send_packet_rate"`
+	RecvPacketRate float64 `json:"recv_packet_rate"`
+	SendByteRate   float64 `json:"send_byte_rate"`
+	RecvByteRate   float64 `json:"recv_byte_rate"`
 }
 
 // StatsReturn provides a struct to return stats of server

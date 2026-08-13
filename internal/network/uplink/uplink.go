@@ -146,10 +146,10 @@ func Init() {
 	dupRecords = historydb.NewDupeChecker(time.Second)
 
 	// Init stats
-	StatsPacketRX = historydb.NewMapFloat64History()
-	StatsPacketTX = historydb.NewMapFloat64History()
-	StatsBytesRX = historydb.NewMapFloat64History()
-	StatsBytesTX = historydb.NewMapFloat64History()
+	StatsPacketRX = historydb.NewSeries(statsRetention, statsInterval)
+	StatsPacketTX = historydb.NewSeries(statsRetention, statsInterval)
+	StatsBytesRX = historydb.NewSeries(statsRetention, statsInterval)
+	StatsBytesTX = historydb.NewSeries(statsRetention, statsInterval)
 
 	armStop()
 	startManagers()
