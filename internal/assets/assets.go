@@ -31,7 +31,8 @@ func (s statusFiles) Open(name string) (fs.File, error) {
 	}
 	local, err := filepath.Localize(name)
 	if err != nil {
-		return nil, err
+		// The static handler probes "" for / and tries index.html on fs.ErrInvalid
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
 	}
 	return os.OpenInRoot(webRuntimeDir, local)
 }

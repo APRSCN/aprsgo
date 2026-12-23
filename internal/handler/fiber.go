@@ -127,8 +127,7 @@ func registerSubmit(app *fiber.App, role func() httpRole) {
 	app.Post("/api/submit", upload)
 }
 
-// registerStatic serves the embedded Nuxt SSG bundle. The SPA fallback returns
-// index.html for unknown GET routes so client-side routing works.
+// Serve the local or embedded dashboard with index.html as the directory index
 func registerStatic(app *fiber.App, webFS fs.FS) {
 	if webFS == nil {
 		return
