@@ -1,4 +1,4 @@
-// API response types mirroring the Go model.Return* structs.
+// API response types mirroring the Go handler/api.Return* structs.
 
 export interface ApiEnvelope<T> {
   code: number
@@ -39,9 +39,29 @@ export interface ServerInfo {
   model: string
   percent: number
   memory: Memory
+  goroutines: number
 }
 
+export interface OutputStats {
+  send_errors: number
+  dropped_packets: number
+  queue_overflows: number
+}
+export interface QueueStats {
+  name: string
+  policy: string
+  pending: number
+  capacity: number
+  dropped: number
+  abandoned: number
+  stopped: boolean
+}
 export interface Uplink {
+  group: string
+  state: string
+  last_error: string
+  queue: QueueStats
+  output: OutputStats
   id: string
   mode: string
   protocol: string
@@ -66,12 +86,23 @@ export interface Uplink {
 }
 
 export interface Peer {
+  group: string
+  protocol: string
+  state: string
+  connections: number
+  dial_attempts: number
+  last_rx: string
+  last_tx: string
+  last_error: string
+  queue: QueueStats
+  statistics: { sent_packets: number; received_packets: number; sent_bytes: number; received_bytes: number; send_errors: number; dropped_packets: number }
   name: string
   id: string
   addr: string
 }
 
 export interface Listener {
+  output: OutputStats
   name: string
   mode: string
   protocol: string
@@ -91,6 +122,8 @@ export interface Listener {
 }
 
 export interface ClientInfo {
+  output: OutputStats
+  queue: QueueStats
   at: string
   port: number
   id: string
@@ -132,10 +165,21 @@ export interface Totals {
 
 // Status no longer carries the client list: it can be large, so it is served
 // paginated by GET /api/clients (see ClientList).
+export interface CacheStats {
+  entries: number
+  capacity: number
+  evicted: number
+  expired: number
+  rejected: number
+}
+
 export interface Status {
+  caches: Record<'positions' | 'igates' | 'dedup', CacheStats>
   server: ServerInfo
   totals: Totals
   uplink: Uplink | null
+  uplinks: Uplink[]
+  data_plane: { duplicates: number; subscribers: number; dropped: number; abandoned: number; overflows: number }
   peers: Peer[]
   listeners: Listener[]
 }

@@ -3,19 +3,16 @@
   "header.uplinkOnline": "Uplink online",
   "header.noUplink": "Kein Uplink",
   "header.peers": "{n} Peer(s)",
-
   "card.serverId": "Server-ID",
   "card.uptime": "Laufzeit",
   "card.onlineClients": "Online-Clients",
   "card.cpu": "CPU",
-
   "totals.packetsRx": "Uplink-Pakete RX",
   "totals.packetsTx": "Uplink-Pakete TX",
   "totals.bytesRx": "Uplink-Bytes RX",
   "totals.bytesTx": "Uplink-Bytes TX",
   "totals.dupes": "Verworfene Duplikate",
   "totals.positionCache": "Positionscache",
-
   "server.title": "Server",
   "server.version": "Version",
   "server.admin": "Admin",
@@ -23,7 +20,6 @@
   "server.osArch": "OS / Architektur",
   "server.cpuModel": "CPU-Modell",
   "server.time": "Zeit",
-
   "memory.title": "Arbeitsspeicher",
   "memory.systemTotal": "System gesamt",
   "memory.systemUsed": "System belegt",
@@ -36,9 +32,8 @@
   "memory.mallocs": "Allokationen",
   "memory.frees": "Freigaben",
   "memory.gcPause": "GC-Pause gesamt",
-
   "uplink.title": "Uplink",
-  "uplink.subtitle": "übergeordneter Server (einseitig; dieser Server ist der untergeordnete Knoten)",
+  "uplink.subtitle": "Uplink",
   "uplink.serverId": "Server-ID",
   "uplink.software": "Software",
   "uplink.configuredHost": "Konfigurierter Host",
@@ -50,20 +45,17 @@
   "uplink.rxDupErr": "RX Dup / Err",
   "uplink.bytesRate": "Bytes RX/TX /s",
   "uplink.none": "Kein Uplink verbunden",
-
   "peers.title": "Core-Peers",
   "peers.subtitle": "symmetrische Server-zu-Server-Verbindung (bidirektional)",
   "peers.name": "Name",
   "peers.serverId": "Server-ID",
   "peers.address": "Adresse",
-
   "stats.title": "Statistik",
   "stats.uplinkPacketRX": "Uplink-Pakete RX",
   "stats.uplinkPacketTX": "Uplink-Pakete TX",
   "stats.uplinkBytesRX": "Uplink-Bytes RX",
   "stats.uplinkBytesTX": "Uplink-Bytes TX",
   "stats.memory": "Prozessspeicher (MB)",
-
   "listeners.title": "Listener",
   "listeners.name": "Name",
   "listeners.mode": "Modus",
@@ -74,7 +66,6 @@
   "listeners.pktsTxRx": "Pakete Tx/Rx",
   "listeners.bytesTxRx": "Bytes Tx/Rx",
   "listeners.txRxRate": "Tx/Rx /s",
-
   "clients.title": "Clients ({n})",
   "clients.port": "Port",
   "clients.username": "Benutzername",
@@ -94,7 +85,22 @@
   "clients.outQ": "Ausgabe-Q",
   "clients.msgRcpts": "Nachr.-Empf.",
   "clients.filter": "Filter",
-
   "footer.text": "Powered by APRSGo · Status aktualisiert alle 3 s · Diagramme alle 60 s",
-  "lang.label": "Sprache"
+  "lang.label": "Sprache",
+  "links.group": "Group",
+  "links.queue": "Pending / capacity",
+  "links.loss": "Discarded packets",
+  "links.lastError": "Last observed error",
+  "links.lastRxTx": "Last RX / TX",
+  "links.busLoss": "Distribution queues: {dropped} rejected, {abandoned} discarded on stop",
+  "links.state.waiting": "Waiting",
+  "links.state.connecting": "Connecting",
+  "links.state.up": "Connected",
+  "links.state.connected": "Connected",
+  "links.state.disconnected": "Disconnected",
+  "links.state.backoff": "Retrying",
+  "links.state.stopped": "Stopped",
+  "links.state.congested": "Congested",
+  "links.state.connectionless": "Connectionless; liveness unknown",
+  "links.status": "State"
 }

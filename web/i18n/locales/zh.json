@@ -3,19 +3,16 @@
   "header.uplinkOnline": "上行在线",
   "header.noUplink": "无上行",
   "header.peers": "{n} 个对等",
-
   "card.serverId": "服务器 ID",
   "card.uptime": "运行时长",
   "card.onlineClients": "在线客户端",
   "card.cpu": "CPU",
-
   "totals.packetsRx": "上行累计接收包",
   "totals.packetsTx": "上行累计发送包",
   "totals.bytesRx": "上行累计接收字节",
   "totals.bytesTx": "上行累计发送字节",
   "totals.dupes": "丢弃重复包",
   "totals.positionCache": "位置缓存",
-
   "server.title": "服务器",
   "server.version": "版本",
   "server.admin": "管理员",
@@ -23,7 +20,6 @@
   "server.osArch": "系统 / 架构",
   "server.cpuModel": "CPU 型号",
   "server.time": "时间",
-
   "memory.title": "内存",
   "memory.systemTotal": "系统总量",
   "memory.systemUsed": "系统已用",
@@ -36,9 +32,8 @@
   "memory.mallocs": "分配次数",
   "memory.frees": "释放次数",
   "memory.gcPause": "GC 暂停总计",
-
   "uplink.title": "上行链路",
-  "uplink.subtitle": "上级服务器（单向；本机为子节点）",
+  "uplink.subtitle": "上级服务器；按组显示双向流量",
   "uplink.serverId": "服务器 ID",
   "uplink.software": "软件",
   "uplink.configuredHost": "配置地址",
@@ -50,20 +45,17 @@
   "uplink.rxDupErr": "接收 重复 / 错误",
   "uplink.bytesRate": "字节 收/发 每秒",
   "uplink.none": "未连接上行",
-
   "peers.title": "对等链路",
   "peers.subtitle": "对称的服务器间链路（双向）",
   "peers.name": "名称",
   "peers.serverId": "服务器 ID",
   "peers.address": "地址",
-
   "stats.title": "统计",
   "stats.uplinkPacketRX": "上行接收包",
   "stats.uplinkPacketTX": "上行发送包",
   "stats.uplinkBytesRX": "上行接收字节",
   "stats.uplinkBytesTX": "上行发送字节",
   "stats.memory": "进程内存 (MB)",
-
   "listeners.title": "监听器",
   "listeners.name": "名称",
   "listeners.mode": "模式",
@@ -74,7 +66,6 @@
   "listeners.pktsTxRx": "包 发/收",
   "listeners.bytesTxRx": "字节 发/收",
   "listeners.txRxRate": "发/收 每秒",
-
   "clients.title": "客户端 ({n})",
   "clients.port": "端口",
   "clients.username": "用户名",
@@ -94,7 +85,22 @@
   "clients.outQ": "输出队列",
   "clients.msgRcpts": "消息收件人",
   "clients.filter": "过滤器",
-
   "footer.text": "由 APRSGo 驱动 · 状态每 3 秒刷新 · 图表每 60 秒刷新",
-  "lang.label": "语言"
+  "lang.label": "语言",
+  "links.group": "组",
+  "links.queue": "排队 / 容量",
+  "links.loss": "未发送包数",
+  "links.lastError": "最近观测到的错误",
+  "links.lastRxTx": "最近收 / 发",
+  "links.busLoss": "分发队列：拒收 {dropped} 份，停止时丢弃 {abandoned} 份",
+  "links.state.waiting": "等待",
+  "links.state.connecting": "连接中",
+  "links.state.up": "已连接",
+  "links.state.connected": "已连接",
+  "links.state.disconnected": "已断开",
+  "links.state.backoff": "等待重试",
+  "links.state.stopped": "已停止",
+  "links.state.congested": "拥塞",
+  "links.state.connectionless": "无连接；在线状态未知",
+  "links.status": "状态"
 }

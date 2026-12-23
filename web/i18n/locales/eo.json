@@ -3,19 +3,16 @@
   "header.uplinkOnline": "Suprenligo aktiva",
   "header.noUplink": "Neniu suprenligo",
   "header.peers": "{n} kunulo(j)",
-
   "card.serverId": "Servila ID",
   "card.uptime": "Funkcidaŭro",
   "card.onlineClients": "Konektitaj klientoj",
   "card.cpu": "CPU",
-
   "totals.packetsRx": "Suprenligaj pakaĵoj RX",
   "totals.packetsTx": "Suprenligaj pakaĵoj TX",
   "totals.bytesRx": "Suprenligaj bajtoj RX",
   "totals.bytesTx": "Suprenligaj bajtoj TX",
   "totals.dupes": "Duplikatoj forĵetitaj",
   "totals.positionCache": "Pozicia kaŝmemoro",
-
   "server.title": "Servilo",
   "server.version": "Versio",
   "server.admin": "Administranto",
@@ -23,7 +20,6 @@
   "server.osArch": "OS / arkitekturo",
   "server.cpuModel": "CPU-modelo",
   "server.time": "Tempo",
-
   "memory.title": "Memoro",
   "memory.systemTotal": "Sistema totalo",
   "memory.systemUsed": "Sistema uzata",
@@ -36,9 +32,8 @@
   "memory.mallocs": "Atribuoj",
   "memory.frees": "Liberigoj",
   "memory.gcPause": "Tuta GC-paŭzo",
-
   "uplink.title": "Suprenligo",
-  "uplink.subtitle": "gepatra servilo (unudirekta; ĉi tiu servilo estas la ido)",
+  "uplink.subtitle": "Suprenligo",
   "uplink.serverId": "Servila ID",
   "uplink.software": "Programaro",
   "uplink.configuredHost": "Agordita adreso",
@@ -50,20 +45,17 @@
   "uplink.rxDupErr": "RX dupl. / erar.",
   "uplink.bytesRate": "Bajtoj RX/TX /s",
   "uplink.none": "Neniu suprenligo konektita",
-
   "peers.title": "Kernaj kunuloj",
   "peers.subtitle": "simetria servil-al-servila ligo (dudirekta)",
   "peers.name": "Nomo",
   "peers.serverId": "Servila ID",
   "peers.address": "Adreso",
-
   "stats.title": "Statistiko",
   "stats.uplinkPacketRX": "Suprenligaj pakaĵoj RX",
   "stats.uplinkPacketTX": "Suprenligaj pakaĵoj TX",
   "stats.uplinkBytesRX": "Suprenligaj bajtoj RX",
   "stats.uplinkBytesTX": "Suprenligaj bajtoj TX",
   "stats.memory": "Proceza memoro (MB)",
-
   "listeners.title": "Aŭskultiloj",
   "listeners.name": "Nomo",
   "listeners.mode": "Reĝimo",
@@ -74,7 +66,6 @@
   "listeners.pktsTxRx": "Pakaĵoj Tx/Rx",
   "listeners.bytesTxRx": "Bajtoj Tx/Rx",
   "listeners.txRxRate": "Tx/Rx /s",
-
   "clients.title": "Klientoj ({n})",
   "clients.port": "Pordo",
   "clients.username": "Uzantnomo",
@@ -94,7 +85,22 @@
   "clients.outQ": "Elira vico",
   "clients.msgRcpts": "Mesaĝ-ricevantoj",
   "clients.filter": "Filtrilo",
-
   "footer.text": "Funkciigita de APRSGo · stato refreŝiĝas ĉiun 3 s · diagramoj ĉiun 60 s",
-  "lang.label": "Lingvo"
+  "lang.label": "Lingvo",
+  "links.group": "Group",
+  "links.queue": "Pending / capacity",
+  "links.loss": "Discarded packets",
+  "links.lastError": "Last observed error",
+  "links.lastRxTx": "Last RX / TX",
+  "links.busLoss": "Distribution queues: {dropped} rejected, {abandoned} discarded on stop",
+  "links.state.waiting": "Waiting",
+  "links.state.connecting": "Connecting",
+  "links.state.up": "Connected",
+  "links.state.connected": "Connected",
+  "links.state.disconnected": "Disconnected",
+  "links.state.backoff": "Retrying",
+  "links.state.stopped": "Stopped",
+  "links.state.congested": "Congested",
+  "links.state.connectionless": "Connectionless; liveness unknown",
+  "links.status": "State"
 }

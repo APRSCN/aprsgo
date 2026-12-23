@@ -81,6 +81,28 @@ func TestIPv4MappedV6(t *testing.T) {
 	}
 }
 
+func TestMappedPrefixRules(t *testing.T) {
+	l, err := Compile([]string{"deny ::ffff:192.0.2.128/125", "allow ::ffff:192.0.2.0/120", "deny 0.0.0.0/0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for addr, want := range map[string]bool{
+		"192.0.2.1": true, "::ffff:192.0.2.255": true,
+		"192.0.2.130": false, "::ffff:192.0.2.130": false,
+		"192.0.3.1": false, "2001:db8::1": false,
+	} {
+		if got := l.Allow(addr); got != want {
+			t.Errorf("Allow(%s) = %v, want %v", addr, got, want)
+		}
+	}
+	for prefix, address := range map[string]string{"::ffff:0.0.0.0/96": "198.51.100.8", "::ffff:192.0.2.1/128": "192.0.2.1"} {
+		l, err := Compile([]string{"allow " + prefix})
+		if err != nil || !l.Allow(address) {
+			t.Errorf("%s failed to match %s: %v", prefix, address, err)
+		}
+	}
+}
+
 func TestHostPortForms(t *testing.T) {
 	l, _ := Compile([]string{"allow 10.0.0.0/8", "deny 0.0.0.0/0"})
 	if !l.Allow("10.1.2.3:14580") {

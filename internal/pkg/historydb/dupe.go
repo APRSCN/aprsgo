@@ -1,70 +1,84 @@
 package historydb
 
 import (
-	"hash/fnv"
+	"container/list"
+	"errors"
 	"strings"
 	"sync"
 	"time"
 )
 
-// DupeChecker suppresses duplicate packets seen within a sliding time window.
-// It is safe for concurrent use.
-//
-// Duplicate detection is based on the packet's source callsign and information
-// field only — the via path (and any q-construct appended to it) is ignored,
-// so the same payload relayed through different paths is recognised as one
-// packet. To also catch copies that a client has lightly corrupted in transit,
-// each accepted packet is additionally stored under several normalised
-// variants (trailing spaces removed, high bit handled, low/DEL bytes handled);
-// a later packet matching any stored variant is treated as a duplicate.
+// ErrDupeCapacity rejects new packets when their keys cannot be retained.
+var ErrDupeCapacity = errors.New("duplicate cache at capacity")
+
+const maxDupeEntries = 350000
+
+type dupeEntry struct {
+	key string
+	at  time.Time
+}
+
+// DupeChecker suppresses repeats for a window after the first accepted packet.
+// It compares source, destination (without SSID), and information, ignoring
+// routing paths. Stored corruption variants catch altered copies without
+// normalising new input before comparison. All methods are concurrency-safe.
 type DupeChecker struct {
-	mu        sync.Mutex
-	seen      map[uint64]time.Time
-	window    time.Duration
-	lastSweep time.Time // last time expired entries were pruned
+	mu                sync.Mutex
+	seen              map[string]*list.Element
+	order             list.List
+	window            time.Duration
+	capacity          int
+	rejected, expired uint64
+	now               func() time.Time
 }
 
-// NewDupeChecker creates a checker that treats identical packets as duplicates
-// if seen again within window.
+// NewDupeChecker creates a cache for a positive suppression window.
 func NewDupeChecker(window time.Duration) *DupeChecker {
-	return &DupeChecker{
-		seen:   make(map[uint64]time.Time),
-		window: window,
-	}
+	return NewDupeCheckerWithCapacity(window, maxDupeEntries)
 }
 
-// dupeKey reduces a raw packet line to the bytes used for duplicate detection:
-// the source callsign (up to the first '>') joined with the information field
-// (everything after the first ':'). The via path between them is dropped so a
-// packet relayed via different routes hashes the same. If the line has no ':'
-// the whole line is used as a fallback.
-func dupeKey(packet string) string {
-	src := packet
-	if i := strings.IndexByte(packet, '>'); i >= 0 {
-		src = packet[:i]
+// Capacity counts canonical keys and corruption variants together. Live keys
+// are never evicted to admit a new packet; saturation returns ErrDupeCapacity.
+func NewDupeCheckerWithCapacity(window time.Duration, capacity int) *DupeChecker {
+	if window <= 0 || capacity < 1 {
+		panic("duplicate cache requires positive retention and capacity")
 	}
-	info := ""
-	if i := strings.IndexByte(packet, ':'); i >= 0 {
-		info = packet[i+1:]
-	} else {
-		// No information field separator: fall back to the full line so we
-		// still suppress exact repeats.
+	return &DupeChecker{seen: make(map[string]*list.Element), window: window, capacity: capacity, now: time.Now}
+}
+
+// dupeKey combines the source, destination without its SSID and information field.
+func dupeKey(packet string) string {
+	head, info, ok := strings.Cut(packet, ":")
+	if !ok {
 		return packet
 	}
-	return strings.Join([]string{src, info}, ":")
-}
-
-// hashKey returns the 64-bit FNV-1a hash of s.
-func hashKey(s string) uint64 {
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(s))
-	return h.Sum64()
+	source, path, ok := strings.Cut(head, ">")
+	if !ok {
+		return packet
+	}
+	dest, _, _ := strings.Cut(path, ",")
+	dest, _, _ = strings.Cut(dest, "-")
+	return source + ">" + dest + ":" + info
 }
 
 // mangleVariants returns the set of normalised variants of key (excluding key
 // itself) that lightly-corrupted copies might arrive as. Only variants that
 // actually differ from key are returned.
 func mangleVariants(key string) []string {
+	special := false
+	for i := range len(key) {
+		if key[i] < 0x20 || key[i] >= 0x7f {
+			special = true
+			break
+		}
+	}
+	if !special {
+		if trimmed := strings.TrimRight(key, " "); trimmed != key {
+			return []string{trimmed}
+		}
+		return nil
+	}
+
 	var out []string
 	seen := map[string]struct{}{key: {}}
 	add := func(s string) {
@@ -140,67 +154,63 @@ func mangleVariants(key string) []string {
 	return out
 }
 
-// Seen reports whether packet was seen within the window; otherwise it records
-// it (and its normalised variants) and returns false. Expired entries are
-// pruned at most once per window (time-sampled) so the hot path stays O(1)
-// amortised instead of scanning the whole map on every packet.
-func (d *DupeChecker) Seen(packet string) bool {
+// Seen reserves every required key atomically before the packet can be
+// forwarded. Repeats do not extend their original suppression window.
+func (d *DupeChecker) Seen(packet string) (bool, error) {
 	key := dupeKey(packet)
-	keyHash := hashKey(key)
-
-	now := time.Now()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-
-	// Exact (canonical) match within the window?
-	if t, ok := d.seen[keyHash]; ok && now.Sub(t) < d.window {
-		return true
-	}
-
-	// Prune expired entries at most once per window.
-	if now.Sub(d.lastSweep) >= d.window {
-		d.pruneLocked(now)
-	}
-
-	// Compute the normalised variants once and reuse for both the match check
-	// and the store below.
-	variants := mangleVariants(key)
-
-	// Variant match within the window? (A previously stored packet whose
-	// normalised form equals this one's canonical key.)
-	for _, v := range variants {
-		vh := hashKey(v)
-		if t, ok := d.seen[vh]; ok && now.Sub(t) < d.window {
-			return true
-		}
-	}
-
-	// Not a duplicate: record the canonical key and all its variants so a
-	// later corrupted copy is recognised.
-	d.seen[keyHash] = now
-	for _, v := range variants {
-		d.seen[hashKey(v)] = now
-	}
-	return false
-}
-
-// Cleanup removes all entries older than the window. It is safe for concurrent
-// use and intended to be called periodically (e.g. from cron) for long-lived
-// checkers so the map does not retain expired keys indefinitely.
-func (d *DupeChecker) Cleanup() {
-	now := time.Now()
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	now := d.now()
 	d.pruneLocked(now)
-}
-
-// pruneLocked deletes expired entries and records the sweep time. The caller
-// must hold d.mu.
-func (d *DupeChecker) pruneLocked(now time.Time) {
-	for k, t := range d.seen {
-		if now.Sub(t) >= d.window {
-			delete(d.seen, k)
+	if d.seen[key] != nil {
+		return true, nil
+	}
+	variants := mangleVariants(key)
+	needed := 1
+	for _, v := range variants {
+		if d.seen[v] == nil {
+			needed++
 		}
 	}
-	d.lastSweep = now
+	if len(d.seen)+needed > d.capacity {
+		d.rejected++
+		return false, ErrDupeCapacity
+	}
+	d.storeLocked(key, now)
+	for _, v := range variants {
+		d.storeLocked(v, now)
+	}
+	return false, nil
+}
+
+func (d *DupeChecker) storeLocked(key string, now time.Time) {
+	if e := d.seen[key]; e != nil {
+		e.Value.(*dupeEntry).at = now
+		d.order.MoveToBack(e)
+		return
+	}
+	key = strings.Clone(key)
+	d.seen[key] = d.order.PushBack(&dupeEntry{key, now})
+}
+
+// Cleanup removes expired keys without admitting a packet.
+func (d *DupeChecker) Cleanup() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.pruneLocked(d.now())
+}
+
+func (d *DupeChecker) pruneLocked(now time.Time) {
+	for e := d.order.Front(); e != nil && now.Sub(e.Value.(*dupeEntry).at) >= d.window; e = d.order.Front() {
+		delete(d.seen, e.Value.(*dupeEntry).key)
+		d.order.Remove(e)
+		d.expired++
+	}
+}
+
+// Stats returns key occupancy and cumulative expiry and rejection counts.
+func (d *DupeChecker) Stats() CacheStats {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return CacheStats{Entries: len(d.seen), Capacity: d.capacity, Rejected: d.rejected, Expired: d.expired}
 }

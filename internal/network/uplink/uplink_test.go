@@ -36,7 +36,7 @@ func TestUplinkConcurrentReload(t *testing.T) {
 	var wg sync.WaitGroup
 
 	// Concurrent readers that race the Reload re-arm of stopCh and the active
-	// map: GetClient/Clients take clientMu; currentStop takes stopMu.
+	// map: activeClients take clientMu; currentStop takes stopMu.
 	for i := 0; i < readers; i++ {
 		wg.Add(1)
 		go func() {
@@ -46,8 +46,9 @@ func TestUplinkConcurrentReload(t *testing.T) {
 				case <-stopReaders:
 					return
 				default:
-					_ = GetClient()
-					_ = Clients()
+					_ = AnyUp()
+					_ = List()
+					_ = activeClients()
 					_ = currentStop()
 				}
 			}

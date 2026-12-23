@@ -4,7 +4,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/APRSCN/aprsgo/internal/model"
+	"github.com/APRSCN/aprsgo/internal/handler/api"
+
 	"github.com/APRSCN/aprsgo/internal/network/uplink"
 	"github.com/APRSCN/aprsgo/internal/system"
 	"github.com/gofiber/fiber/v3"
@@ -15,15 +16,16 @@ const defaultStatsWindow = 24 * time.Hour
 // Stats returns stats as JSON
 func Stats(c fiber.Ctx) error {
 	from, to := statsRange(c)
-	stats := model.StatsReturn{
-		Memory:         system.StatsMemory.ToSliceRange(from, to),
-		UplinkPacketRX: uplink.StatsPacketRX.ToSliceRange(from, to),
-		UplinkPacketTX: uplink.StatsPacketTX.ToSliceRange(from, to),
-		UplinkBytesRX:  uplink.StatsBytesRX.ToSliceRange(from, to),
-		UplinkBytesTX:  uplink.StatsBytesTX.ToSliceRange(from, to),
+	history := uplink.History(from, to)
+	stats := api.StatsReturn{
+		Memory:         system.MemoryHistory(from, to),
+		UplinkPacketRX: history.PacketRX,
+		UplinkPacketTX: history.PacketTX,
+		UplinkBytesRX:  history.BytesRX,
+		UplinkBytesTX:  history.BytesTX,
 	}
 
-	return model.RespSuccess(c, stats)
+	return api.RespSuccess(c, stats)
 }
 
 func statsRange(c fiber.Ctx) (float64, float64) {

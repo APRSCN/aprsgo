@@ -4,9 +4,10 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/APRSCN/aprsgo/internal/dataplane"
+	"github.com/APRSCN/aprsgo/internal/handler/api"
 	"github.com/APRSCN/aprsgo/internal/infra/config"
 	"github.com/APRSCN/aprsgo/internal/meta"
-	"github.com/APRSCN/aprsgo/internal/model"
 	"github.com/APRSCN/aprsgo/internal/network/listener"
 	"github.com/APRSCN/aprsgo/internal/network/peer"
 	"github.com/APRSCN/aprsgo/internal/network/uplink"
@@ -14,88 +15,101 @@ import (
 	"github.com/APRSCN/aprsgo/internal/pkg/utils"
 	"github.com/APRSCN/aprsgo/internal/system"
 	"github.com/gofiber/fiber/v3"
-	"github.com/shirou/gopsutil/v4/cpu"
-	"go.gh.ink/toolbox/data"
 )
 
-// Status returns status as JSON
+// Status returns the dashboard snapshot as JSON. Hidden ports and private
+// operator email addresses are excluded from the public response.
 func Status(c fiber.Ctx) error {
-	// Get time now
 	timeNow := time.Now()
-
-	// Get system status. cpu.Info() can transiently fail; retry a few times
-	// with a short backoff instead of spinning, and tolerate an empty result.
-	var cpuModel string
-	var cpuNum int32 = 0
-	for attempt := 0; attempt < 3; attempt++ {
-		info, err := cpu.Info()
-		if err != nil || len(info) == 0 {
-			time.Sleep(50 * time.Millisecond)
-			continue
-		}
-		cpuModel = info[0].ModelName
-		for _, u := range info {
-			cpuNum += u.Cores
-		}
-		if cpuNum > 1 {
-			cpuModel = data.StrConcat(data.I32toa(cpuNum), " x ", cpuModel)
-		}
-		break
+	cfg, sysStatus := config.Get(), system.Snapshot()
+	cpuModel := sysStatus.Model
+	if cpuModel == "" {
+		cpuModel = cfg.Server.Model
 	}
 	if cpuModel == "" {
-		cpuModel = config.Get().Server.Model
-	}
-	if cpuModel == "" {
-		// Neither detected nor configured: show a generic name built from the
-		// architecture (e.g. "Loong64 Processor") rather than nothing at all.
 		cpuModel = utils.DefaultProcessorName()
 	}
 
-	// Get uplink
-	var up *model.ReturnUplink = nil
-	if uc := uplink.GetClient(); uc != nil {
-		us := uplink.Stats.Snapshot()
-		up = &model.ReturnUplink{
-			ID:           uc.Callsign(),
-			Mode:         uc.Mode(),
-			Protocol:     uc.Protocol(),
-			Host:         uc.Host(),
-			RealAddr:     uc.RemoteAddr(),
-			Port:         uc.Port(),
-			ServerID:     uc.ServerID(),
-			Server:       uc.Server(),
-			Up:           uc.Up(),
-			Uptime:       uc.Uptime(),
-			Last:         uplink.LastTime(),
-			PacketRX:     us.ReceivedPackets,
-			PacketRXDup:  us.ReceivedDups,
-			PacketRXErr:  us.ReceivedErrors,
-			PacketRXRate: us.RecvPacketRate,
-			PacketTX:     us.SentPackets,
-			PacketTXRate: us.SendPacketRate,
-			BytesRX:      us.ReceivedBytes,
-			BytesRXRate:  us.RecvByteRate,
-			BytesTX:      us.SentBytes,
-			BytesTXRate:  us.SendByteRate,
-		}
+	ups := uplinkViews(uplink.List(), cfg.Server.ID)
+	// The legacy singular field is meaningful only for a single group.
+	var up *api.ReturnUplink
+	if len(ups) == 1 {
+		up = ups[0]
+	}
+	// Dashboard totals represent uplink traffic: RX from the upstream server
+	// and TX sent upstream. Client fan-out counters remain visible in the
+	// listener/client tables, but are not mixed into these summary cards.
+	bus := dataplane.Default.Stats()
+	us := uplink.StatsSnapshot()
+	totals := api.ReturnTotals{
+		Clients:       listener.GlobalClientCount(),
+		PacketRX:      us.ReceivedPackets,
+		PacketTX:      us.SentPackets,
+		BytesRX:       us.ReceivedBytes,
+		BytesTX:       us.SentBytes,
+		PacketRXRate:  us.RecvPacketRate,
+		PacketTXRate:  us.SendPacketRate,
+		BytesRXRate:   us.RecvByteRate,
+		BytesTXRate:   us.SendByteRate,
+		Dupes:         bus.Duplicates,
+		PositionCache: historydb.Positions.Len(),
 	}
 
-	// Get listeners
-	listeners := make([]*model.ReturnListener, 0)
-	for _, l := range listener.ListenersSnapshot() {
+	if !cfg.Server.ShowEmail {
+		cfg.Admin.Email = ""
+	}
+	return api.RespSuccess(c, api.ReturnStatus{
+		Caches: map[string]api.ReturnCache{
+			"positions": cacheView(historydb.Positions.Stats()),
+			"igates":    cacheView(dataplane.Default.IGateStats()),
+			"dedup":     cacheView(dataplane.Default.DupeStats()),
+		},
+		DataPlane: api.ReturnDataPlane{Duplicates: bus.Duplicates, Subscribers: bus.Subscribers, Dropped: bus.Dropped, Abandoned: bus.Abandoned, Overflows: bus.Overflows},
+		Uplinks:   ups,
+		Server: api.ReturnServer{
+			Admin:      cfg.Admin.Name,
+			Email:      cfg.Admin.Email,
+			OS:         utils.PrettierOSName(),
+			Arch:       runtime.GOARCH,
+			ID:         cfg.Server.ID,
+			Software:   meta.ENName,
+			Codename:   meta.Codename,
+			Version:    meta.Version,
+			Now:        timeNow,
+			Uptime:     timeNow.Sub(meta.StartAt).Seconds(),
+			Model:      cpuModel,
+			Percent:    sysStatus.Percent,
+			Memory:     sysStatus.Memory,
+			Goroutines: runtime.NumGoroutine(),
+		},
+		Totals:    totals,
+		Uplink:    up,
+		Peers:     peerViews(peer.List()),
+		Listeners: listenerViews(listener.ListenersSnapshot()),
+	})
+}
+
+func cacheView(s historydb.CacheStats) api.ReturnCache {
+	return api.ReturnCache{Entries: s.Entries, Capacity: s.Capacity, Evicted: s.Evicted, Expired: s.Expired, Rejected: s.Rejected}
+}
+
+func listenerViews(ports []listener.ListenerSnapshot) []*api.ReturnListener {
+	listeners := make([]*api.ReturnListener, 0, len(ports))
+	for _, l := range ports {
 		if l.Visible == "hidden" {
 			continue
 		}
-		st := l.Stats() // atomic snapshot
-		listeners = append(listeners, &model.ReturnListener{
+		st := l.Stats
+		listeners = append(listeners, &api.ReturnListener{
 			Name:         l.Name,
+			Output:       outputView(st),
 			Mode:         l.Type,
 			Protocol:     l.Protocol,
 			Host:         l.Host,
 			Port:         l.Port,
 			Filter:       l.Filter,
-			OnlineClient: l.OnlineClient(),
-			PeakClient:   l.PeakClient(),
+			OnlineClient: l.OnlineClient,
+			PeakClient:   l.PeakClient,
 			PacketRX:     st.ReceivedPackets,
 			PacketRXRate: st.RecvPacketRate,
 			PacketTX:     st.SentPackets,
@@ -106,57 +120,20 @@ func Status(c fiber.Ctx) error {
 			BytesTXRate:  st.SendByteRate,
 		})
 	}
+	return listeners
+}
 
-	// Get core peers
-	peers := make([]*model.ReturnPeer, 0)
-	for _, p := range peer.List() {
-		peers = append(peers, &model.ReturnPeer{
-			Name: p.Name,
-			ID:   p.ID,
-			Addr: p.Addr,
+func peerViews(links []peer.Info) []*api.ReturnPeer {
+	peers := make([]*api.ReturnPeer, 0, len(links))
+	for _, p := range links {
+		peers = append(peers, &api.ReturnPeer{
+			Name:  p.Name,
+			ID:    p.ID,
+			Addr:  p.Addr,
+			Group: p.Group, Protocol: p.Protocol, State: p.State, Connections: p.Connections,
+			DialAttempts: p.DialAttempts, LastRX: p.LastRX, LastTX: p.LastTX, LastError: p.LastError,
+			Statistics: p.Stats, Queue: queueView(p.Queue),
 		})
 	}
-
-	sysStatus := system.Snapshot()
-
-	// Dashboard totals represent uplink traffic: RX from the upstream server
-	// and TX sent upstream. Client fan-out counters remain visible in the
-	// listener/client tables, but are not mixed into these summary cards.
-	gs := listener.GlobalStats()
-	us := uplink.Stats.Snapshot()
-	totals := model.ReturnTotals{
-		Clients:       listener.GlobalClientCount(),
-		PacketRX:      us.ReceivedPackets,
-		PacketTX:      us.SentPackets,
-		BytesRX:       us.ReceivedBytes,
-		BytesTX:       us.SentBytes,
-		PacketRXRate:  us.RecvPacketRate,
-		PacketTXRate:  us.SendPacketRate,
-		BytesRXRate:   us.RecvByteRate,
-		BytesTXRate:   us.SendByteRate,
-		Dupes:         gs.ReceivedDups + us.ReceivedDups,
-		PositionCache: historydb.Positions.Len(),
-	}
-
-	return model.RespSuccess(c, model.ReturnStatus{
-		Server: model.ReturnServer{
-			Admin:    config.Get().Admin.Name,
-			Email:    config.Get().Admin.Email,
-			OS:       utils.PrettierOSName(),
-			Arch:     runtime.GOARCH,
-			ID:       config.Get().Server.ID,
-			Software: meta.ENName,
-			Codename: meta.Codename,
-			Version:  meta.Version,
-			Now:      timeNow,
-			Uptime:   timeNow.Sub(meta.StartAt).Seconds(),
-			Model:    cpuModel,
-			Percent:  sysStatus.Percent,
-			Memory:   sysStatus.Memory,
-		},
-		Totals:    totals,
-		Uplink:    up,
-		Peers:     peers,
-		Listeners: listeners,
-	})
+	return peers
 }

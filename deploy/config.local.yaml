@@ -1,0 +1,27 @@
+# Local acceptance profile. Replace identity and endpoints before network use.
+server:
+  id: TESTING
+  buff_size: 128
+  max_clients: 128
+  login_timeout: 30
+  client_timeout: 172800
+  upstream_timeout: 90
+  disallow_unverified: true
+  disallow_other_q_protocols: true
+  status:
+    host: 127.0.0.1
+    port: 14501
+  listeners:
+    - name: local-clients
+      mode: client
+      protocol: tcp
+      host: 127.0.0.1
+      port: 14580
+      max_clients: 128
+  uplinks: []
+log:
+  file: log/aprsgo.log
+  max_size: 20
+  max_backups: 3
+  max_age: 7
+  compress: true

@@ -3,19 +3,16 @@
   "header.uplinkOnline": "アップリンク接続中",
   "header.noUplink": "アップリンクなし",
   "header.peers": "{n} ピア",
-
   "card.serverId": "サーバー ID",
   "card.uptime": "稼働時間",
   "card.onlineClients": "オンラインクライアント",
   "card.cpu": "CPU",
-
   "totals.packetsRx": "アップリンク受信パケット",
   "totals.packetsTx": "アップリンク送信パケット",
   "totals.bytesRx": "アップリンク受信バイト",
   "totals.bytesTx": "アップリンク送信バイト",
   "totals.dupes": "重複破棄",
   "totals.positionCache": "位置キャッシュ",
-
   "server.title": "サーバー",
   "server.version": "バージョン",
   "server.admin": "管理者",
@@ -23,7 +20,6 @@
   "server.osArch": "OS / アーキテクチャ",
   "server.cpuModel": "CPU モデル",
   "server.time": "時刻",
-
   "memory.title": "メモリ",
   "memory.systemTotal": "システム合計",
   "memory.systemUsed": "システム使用中",
@@ -36,9 +32,8 @@
   "memory.mallocs": "割り当て回数",
   "memory.frees": "解放回数",
   "memory.gcPause": "GC 停止合計",
-
   "uplink.title": "アップリンク",
-  "uplink.subtitle": "親サーバー（一方向。このサーバーは子ノード）",
+  "uplink.subtitle": "アップリンク",
   "uplink.serverId": "サーバー ID",
   "uplink.software": "ソフトウェア",
   "uplink.configuredHost": "設定アドレス",
@@ -50,20 +45,17 @@
   "uplink.rxDupErr": "受信 重複 / エラー",
   "uplink.bytesRate": "バイト 受信/送信 /秒",
   "uplink.none": "アップリンク未接続",
-
   "peers.title": "コアピア",
   "peers.subtitle": "対称的なサーバー間リンク（双方向）",
   "peers.name": "名前",
   "peers.serverId": "サーバー ID",
   "peers.address": "アドレス",
-
   "stats.title": "統計",
   "stats.uplinkPacketRX": "アップリンク受信パケット",
   "stats.uplinkPacketTX": "アップリンク送信パケット",
   "stats.uplinkBytesRX": "アップリンク受信バイト",
   "stats.uplinkBytesTX": "アップリンク送信バイト",
   "stats.memory": "プロセスメモリ (MB)",
-
   "listeners.title": "リスナー",
   "listeners.name": "名前",
   "listeners.mode": "モード",
@@ -74,7 +66,6 @@
   "listeners.pktsTxRx": "パケット 送信/受信",
   "listeners.bytesTxRx": "バイト 送信/受信",
   "listeners.txRxRate": "送信/受信 /秒",
-
   "clients.title": "クライアント ({n})",
   "clients.port": "ポート",
   "clients.username": "ユーザー名",
@@ -94,7 +85,22 @@
   "clients.outQ": "出力キュー",
   "clients.msgRcpts": "メッセージ受信者",
   "clients.filter": "フィルター",
-
   "footer.text": "Powered by APRSGo · 状態は 3 秒ごとに更新 · グラフは 60 秒ごとに更新",
-  "lang.label": "言語"
+  "lang.label": "言語",
+  "links.group": "Group",
+  "links.queue": "Pending / capacity",
+  "links.loss": "Discarded packets",
+  "links.lastError": "Last observed error",
+  "links.lastRxTx": "Last RX / TX",
+  "links.busLoss": "Distribution queues: {dropped} rejected, {abandoned} discarded on stop",
+  "links.state.waiting": "Waiting",
+  "links.state.connecting": "Connecting",
+  "links.state.up": "Connected",
+  "links.state.connected": "Connected",
+  "links.state.disconnected": "Disconnected",
+  "links.state.backoff": "Retrying",
+  "links.state.stopped": "Stopped",
+  "links.state.congested": "Congested",
+  "links.state.connectionless": "Connectionless; liveness unknown",
+  "links.status": "State"
 }

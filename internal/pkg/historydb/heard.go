@@ -1,109 +1,49 @@
 package historydb
 
-import (
-	"strings"
-	"sync"
-	"time"
+import "time"
+
+const (
+	defaultHeardTTL = 30 * time.Minute
+	maxHeard        = 4096
 )
 
-// defaultHeardTTL is the fallback retention for a heard entry when a list is
-// created without an explicit TTL. Message routing uses the heard list to
-// decide whether a message addressed to a station should reach a given client.
-const defaultHeardTTL = 30 * time.Minute
+// HeardList is a bounded, expiring set of case-insensitive callsigns. Refresh
+// order determines eviction; lookups never refresh it. All methods are safe
+// for concurrent use. Take consumes one courtesy reservation.
+type HeardList struct{ cache *stationCache[struct{}] }
 
-// maxHeard bounds the number of distinct stations tracked per client to avoid
-// unbounded growth on very busy feeds.
-const maxHeard = 4096
+// NewHeardList creates a bounded station cache with the default retention.
+func NewHeardList() *HeardList { return NewHeardListTTL(defaultHeardTTL) }
 
-// HeardList records the set of source stations a client has recently received,
-// each with a last-heard timestamp, expiring entries after a configurable TTL.
-// It is safe for concurrent use.
-type HeardList struct {
-	mu  sync.Mutex
-	d   map[string]time.Time
-	ttl time.Duration
-}
-
-// NewHeardList creates an empty heard list with the default TTL.
-func NewHeardList() *HeardList {
-	return NewHeardListTTL(defaultHeardTTL)
-}
-
-// NewHeardListTTL creates an empty heard list whose entries expire after ttl.
-// A non-positive ttl falls back to the default.
+// NewHeardListTTL selects the retention period, using the default for
+// non-positive values.
 func NewHeardListTTL(ttl time.Duration) *HeardList {
+	return NewHeardListWithCapacity(ttl, maxHeard)
+}
+
+// NewHeardListWithCapacity sets a positive station limit and a retention
+// period.
+func NewHeardListWithCapacity(ttl time.Duration, capacity int) *HeardList {
 	if ttl <= 0 {
 		ttl = defaultHeardTTL
 	}
-	return &HeardList{d: make(map[string]time.Time), ttl: ttl}
+	return &HeardList{cache: newStationCache[struct{}](capacity, ttl)}
 }
 
-// Add records that the client has just heard the given station. Empty
-// callsigns are ignored; growth is bounded by maxHeard.
-func (h *HeardList) Add(call string) {
-	call = strings.ToUpper(strings.TrimSpace(call))
-	if call == "" {
-		return
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if _, ok := h.d[call]; !ok && len(h.d) >= maxHeard {
-		// At capacity and this is a new station: drop the oldest entry.
-		var oldestKey string
-		var oldest time.Time
-		for k, t := range h.d {
-			if oldestKey == "" || t.Before(oldest) {
-				oldestKey, oldest = k, t
-			}
-		}
-		if oldestKey != "" {
-			delete(h.d, oldestKey)
-		}
-	}
-	h.d[call] = time.Now()
-}
+// Add records or refreshes a station after normalising its callsign.
+func (h *HeardList) Add(call string) { h.cache.set(call, struct{}{}) }
 
-// Heard reports whether the client has heard the given station within the TTL.
-func (h *HeardList) Heard(call string) bool {
-	call = strings.ToUpper(strings.TrimSpace(call))
-	if call == "" {
-		return false
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	t, ok := h.d[call]
-	if !ok {
-		return false
-	}
-	if time.Since(t) > h.ttl {
-		delete(h.d, call)
-		return false
-	}
-	return true
-}
+// Heard tests for an unexpired station without refreshing its timestamp.
+func (h *HeardList) Heard(call string) bool { _, ok := h.cache.get(call); return ok }
 
-// Take reports whether the given station is present and unexpired, removing it
-// in that case so it matches at most once (one-shot consume). It is used to
-// gate a single follow-up packet per recorded station.
-func (h *HeardList) Take(call string) bool {
-	call = strings.ToUpper(strings.TrimSpace(call))
-	if call == "" {
-		return false
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	t, ok := h.d[call]
-	if !ok {
-		return false
-	}
-	delete(h.d, call)
-	return time.Since(t) <= h.ttl
-}
+// Take consumes one unexpired entry and reports whether it was present.
+func (h *HeardList) Take(call string) bool { return h.cache.take(call) }
 
-// Len returns the number of stations currently tracked (including any not yet
-// expired-out).
-func (h *HeardList) Len() int {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return len(h.d)
-}
+// Len reports stored entries including those awaiting expiry.
+func (h *HeardList) Len() int { return h.cache.stats().Entries }
+
+// Stats returns station occupancy and capacity counters.
+func (h *HeardList) Stats() CacheStats { return h.cache.stats() }
+
+// Cleanup removes expired entries.
+func (h *HeardList) Cleanup() { h.cache.cleanup() }

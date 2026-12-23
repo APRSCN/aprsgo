@@ -2,15 +2,15 @@ package listener
 
 import (
 	"errors"
+	"net/netip"
 	"strings"
-	"time"
 
-	"github.com/APRSCN/aprsgo/internal/infra/config"
-	"github.com/APRSCN/aprsgo/internal/network/uplink"
+	"github.com/APRSCN/aprsgo/internal/dataplane"
+	"github.com/APRSCN/aprsgo/internal/is2"
+	pb "github.com/APRSCN/aprsgo/internal/is2/aprsis2"
 	"github.com/APRSCN/aprsgo/internal/pkg/historydb"
 	"github.com/APRSCN/aprsgo/internal/security"
 	"github.com/APRSCN/aprsutils"
-	"github.com/APRSCN/aprsutils/parser"
 	"github.com/APRSCN/aprsutils/qConstruct"
 )
 
@@ -23,23 +23,14 @@ var (
 	ErrSubmitTooShort  = errors.New("packet too short")
 )
 
-// submitDedup is the shared duplicate-suppression window for connectionless
-// submit endpoints (UDP/HTTP). TCP clients keep their own per-connection store.
-var submitDedup = historydb.NewDupeChecker(30 * time.Second)
-
-// SweepSubmitDedup prunes expired entries from the shared submit duplicate
-// checker. It is intended to be called periodically (e.g. from cron).
-func SweepSubmitDedup() { submitDedup.Cleanup() }
-
-// SubmitSource identifies how a submitted packet arrived, which selects the
-// q-construct connection type (and therefore the qAU/qAC injected by the
-// server).
+// SubmitSource identifies the upload transport. Regional nodes apply the
+// send-only Q rules to both authenticated transports
 type SubmitSource int
 
 const (
-	// SubmitUDP is a UDP datagram submit -> qAU.
+	// SubmitUDP marks a UDP submission (qAU by default)
 	SubmitUDP SubmitSource = iota
-	// SubmitHTTP is an HTTP POST submit -> qAC (treated as a verified TCP client).
+	// SubmitHTTP marks a POST submission (qAC by default)
 	SubmitHTTP
 )
 
@@ -50,58 +41,41 @@ const (
 // indicates the passcode checked out. The function returns nil on success or
 // one of the ErrSubmit* errors describing why the packet was not injected.
 func ProcessSubmit(callsign string, verified bool, packet string, src SubmitSource) error {
-	packet = strings.TrimRight(packet, "\r\n")
+	return processSubmit(callsign, verified, packet, src, netip.Addr{})
+}
+
+func processSubmit(callsign string, verified bool, packet string, src SubmitSource, remote netip.Addr) error {
+	policy := security.Snapshot()
+	if !verified || !aprsutils.ValidateCallsign(callsign) || !policy.LoginAllowed(callsign) {
+		return errors.New("login not allowed")
+	}
+	packet = strings.TrimSuffix(strings.TrimSuffix(packet, "\n"), "\r")
 	if len(packet) < 2 || !strings.Contains(packet, ">") {
 		return ErrSubmitTooShort
 	}
 
-	// Duplicate suppression (shared 30s window).
-	if submitDedup.Seen(packet) {
-		return ErrSubmitDuplicate
-	}
-
-	// Initial parse (lenient on toCall, like the TCP path).
-	parsed, _ := parser.Parse(packet, parser.WithDisableToCallsignValidate())
-	if parsed.To == "" {
-		return ErrSubmitParse
-	}
-
-	// Reject packets from blacklisted / bogus source callsigns.
-	if !security.SourceAllowed(parsed.From) {
-		return ErrSubmitParse
-	}
-
-	// Select connection type per submit source.
 	connType := qConstruct.ConnectionVerified
-	if src == SubmitUDP {
+	if policy.Regional() {
+		connType = qConstruct.ConnectionSendOnly
+	} else if src == SubmitUDP {
 		connType = qConstruct.ConnectionDirectUDP
 	}
-
-	qConfig := &qConstruct.QConfig{
-		ServerLogin:            config.Get().Server.ID,
-		ClientLogin:            callsign,
-		ConnectionType:         connType,
-		IsVerified:             verified,
-		QProtocolID:            security.QProtocolID(),
-		DisallowOtherProtocols: security.DisallowOtherQProtocols(),
-	}
-	result, err := qConstruct.QConstruct(parsed, qConfig)
-	if err != nil || result.ShouldDrop || result.IsLoop {
-		return ErrSubmitQDrop
-	}
-
-	// Rewrite the path with the q-processed result.
-	packet, err = qConstruct.Replace(packet, parsed.To, result.Path)
+	parsed, err := dataplane.Prepare(packet, qConstruct.QConfig{
+		ClientLogin: callsign, ConnectionType: connType, IsVerified: verified,
+	})
 	if err != nil {
+		if errors.Is(err, dataplane.ErrQDrop) {
+			return ErrSubmitQDrop
+		}
 		return ErrSubmitParse
 	}
-
-	// Reparse the rewritten packet and inject into the distribution stream.
-	parsed, err = parser.Parse(packet, parser.WithDisableToCallsignValidate())
+	unique, err := dataplane.Default.PublishReceived(parsed, dataplane.Origin{Kind: dataplane.Downstream, Name: callsign}, is2.Reception{Verified: pb.VerificationStatus_WEAK, Address: remote})
 	if err != nil {
-		return ErrSubmitParse
+		return err
 	}
-	uplink.Stream.Write(parsed, callsign)
+	if !unique {
+		return ErrSubmitDuplicate
+	}
 	return nil
 }
 
@@ -115,11 +89,11 @@ func ProcessSubmit(callsign string, verified bool, packet string, src SubmitSour
 // lines. ok is false if no login line is present.
 func parseSubmitEnvelope(payload string) (callsign string, verified bool, packets []string, ok bool) {
 	// Split off the first line (login).
-	idx := strings.IndexByte(payload, '\n')
+	idx := strings.IndexAny(payload, "\r\n")
 	if idx < 0 {
 		return "", false, nil, false
 	}
-	loginLine := strings.TrimRight(payload[:idx], "\r")
+	loginLine := payload[:idx]
 	rest := payload[idx+1:]
 
 	call, pass, ok := parseLoginLine(loginLine)
@@ -128,8 +102,7 @@ func parseSubmitEnvelope(payload string) (callsign string, verified bool, packet
 	}
 
 	// Remaining non-empty lines are packets.
-	for _, line := range strings.Split(rest, "\n") {
-		line = strings.TrimRight(line, "\r")
+	for _, line := range strings.FieldsFunc(rest, func(c rune) bool { return c == '\r' || c == '\n' }) {
 		if strings.TrimSpace(line) != "" {
 			packets = append(packets, line)
 		}
@@ -139,59 +112,31 @@ func parseSubmitEnvelope(payload string) (callsign string, verified bool, packet
 	return call, verified, packets, true
 }
 
-// parseLoginLine parses a "user CALL pass CODE vers SW VER [filter ...]" line.
-// It returns the callsign and integer passcode (0 when absent/invalid).
-func parseLoginLine(line string) (callsign string, passcode int, ok bool) {
-	fields := strings.Fields(line)
-	if len(fields) < 2 || fields[0] != "user" {
-		return "", 0, false
-	}
-	callsign = fields[1]
-	if !aprsutils.ValidateCallsign(callsign) {
-		return "", 0, false
-	}
-	for i := 2; i+1 < len(fields); i++ {
-		if fields[i] == "pass" {
-			passcode = atoiSafe(fields[i+1])
-			break
-		}
-	}
-	return callsign, passcode, true
-}
-
-// atoiSafe parses an int, returning -1 for invalid input (so it never matches
-// a real passcode).
-func atoiSafe(s string) int {
-	n := 0
-	if s == "" {
-		return -1
-	}
-	for _, r := range s {
-		if r < '0' || r > '9' {
-			return -1
-		}
-		n = n*10 + int(r-'0')
-	}
-	return n
-}
-
 // SubmitEnvelopeResult describes the outcome of submitting a full envelope.
 type SubmitEnvelopeResult struct {
-	Accepted int // packets successfully injected
-	Rejected int // packets rejected (parse/loop/dup/short)
+	Accepted   int // packets successfully injected
+	Rejected   int // packets rejected (parse/loop/dup/short)
+	Overloaded int // subset of rejections caused by a full duplicate cache
 }
 
 // SubmitEnvelope parses a UDP/HTTP submit payload (login line + packets) and
 // injects each packet. It returns an error only for envelope-level problems
 // (missing login, bad callsign, failed passcode); per-packet rejections are
-// counted in the result, not returned as an error. src selects the q-construct
-// behaviour (qAU for UDP, qAC for HTTP).
+// counted in the result. Regional uploads use qAO or qAo
 func SubmitEnvelope(payload string, src SubmitSource) (SubmitEnvelopeResult, error) {
+	return SubmitFrom(payload, src, netip.Addr{})
+}
+
+// SubmitFrom takes the source address from the transport, never the envelope.
+func SubmitFrom(payload string, src SubmitSource, remote netip.Addr) (SubmitEnvelopeResult, error) {
 	var res SubmitEnvelopeResult
 
 	call, verified, packets, ok := parseSubmitEnvelope(payload)
 	if !ok {
 		return res, errors.New("missing or invalid login envelope")
+	}
+	if !security.LoginAllowed(call) {
+		return res, errors.New("login not allowed")
 	}
 	if !verified {
 		return res, errors.New("invalid passcode")
@@ -201,8 +146,11 @@ func SubmitEnvelope(payload string, src SubmitSource) (SubmitEnvelopeResult, err
 	}
 
 	for _, pkt := range packets {
-		if err := ProcessSubmit(call, true, pkt, src); err != nil {
+		if err := processSubmit(call, true, pkt, src, remote); err != nil {
 			res.Rejected++
+			if errors.Is(err, historydb.ErrDupeCapacity) {
+				res.Overloaded++
+			}
 			continue
 		}
 		res.Accepted++

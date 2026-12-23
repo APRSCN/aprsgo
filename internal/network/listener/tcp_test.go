@@ -9,22 +9,24 @@ import (
 	"testing"
 	"time"
 
+	"github.com/APRSCN/aprsgo/internal/dataplane"
 	"github.com/APRSCN/aprsgo/internal/infra/config"
 	"github.com/APRSCN/aprsgo/internal/infra/logger"
-	"github.com/APRSCN/aprsgo/internal/network/uplink"
 	"github.com/APRSCN/aprsutils"
 	"github.com/APRSCN/aprsutils/client"
 	"go.uber.org/zap"
 )
 
-// startTestTCPServer spins up a TCPAPRSServer on a free local port and returns
-// it plus the bound address. It also wires a single Listeners entry so stats
-// bookkeeping works. Each test sets Listeners at start; we never reset it in a
+// startTestTCPServer spins up a tcpServer on a free local port and returns
+// it plus the bound address. It also wires a single ports entry so stats
+// bookkeeping works. Each test sets ports at start; we never reset it in a
 // defer while server goroutines are still draining (that would race the global).
-func startTestTCPServer(t *testing.T, mode client.Mode) (*TCPAPRSServer, string) {
+func startTestTCPServer(t *testing.T, mode client.Mode) (*tcpServer, string) {
 	t.Helper()
-	srv := NewTCPAPRSServer(mode, 0)
-	Listeners = []*Listener{{Name: "test", Protocol: "tcp", s: srv}}
+	l := &listenerPort{Name: "test", Protocol: "tcp", mode: mode}
+	srv := newTCPServer(mode, l)
+	l.tcpServer = srv
+	ports = []*listenerPort{l}
 	if err := srv.Start("127.0.0.1:0"); err != nil {
 		t.Fatalf("start server: %v", err)
 	}
@@ -48,8 +50,8 @@ func readLine(t *testing.T, r *bufio.Reader, conn net.Conn) string {
 func TestTCPLoginAndForward(t *testing.T) {
 	logger.L = zap.NewNop()
 	config.Set(testConfig())
-	uplink.Stream = uplink.NewDataStream(10)
-	ch, unsub := uplink.Stream.Subscribe()
+	dataplane.Default = dataplane.NewBus(10)
+	ch, unsub := dataplane.Default.Subscribe()
 	defer unsub()
 
 	srv, addr := startTestTCPServer(t, client.Fullfeed)
@@ -90,8 +92,8 @@ func TestTCPLoginAndForward(t *testing.T) {
 		if !foundQAC {
 			t.Errorf("expected qAC in path, got %v", data.Data.Path)
 		}
-		if data.Writer != "TEST1" {
-			t.Errorf("writer = %q, want TEST1", data.Writer)
+		if data.Origin.Name != "TEST1" {
+			t.Errorf("writer = %q, want TEST1", data.Origin.Name)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("packet not injected into stream")
@@ -102,8 +104,8 @@ func TestTCPLoginAndForward(t *testing.T) {
 func TestTCPUnverifiedRejected(t *testing.T) {
 	logger.L = zap.NewNop()
 	config.Set(testConfig())
-	uplink.Stream = uplink.NewDataStream(10)
-	ch, unsub := uplink.Stream.Subscribe()
+	dataplane.Default = dataplane.NewBus(10)
+	ch, unsub := dataplane.Default.Subscribe()
 	defer unsub()
 
 	srv, addr := startTestTCPServer(t, client.Fullfeed)
@@ -139,7 +141,7 @@ func TestTCPUnverifiedRejected(t *testing.T) {
 func TestTCPProbeRejected(t *testing.T) {
 	logger.L = zap.NewNop()
 	config.Set(testConfig())
-	uplink.Stream = uplink.NewDataStream(10)
+	dataplane.Default = dataplane.NewBus(10)
 
 	srv, addr := startTestTCPServer(t, client.Fullfeed)
 	defer srv.Stop()
@@ -177,7 +179,7 @@ func TestTCPProbeRejected(t *testing.T) {
 func TestKickOldSameCallsignConcurrent(t *testing.T) {
 	logger.L = zap.NewNop()
 	config.Set(testConfig())
-	uplink.Stream = uplink.NewDataStream(10)
+	dataplane.Default = dataplane.NewBus(10)
 
 	srv, addr := startTestTCPServer(t, client.Fullfeed)
 	defer srv.Stop()

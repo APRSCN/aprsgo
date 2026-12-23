@@ -1,6 +1,9 @@
 package historydb
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestPositionHistoryBasic(t *testing.T) {
 	h := NewPositionHistory()
@@ -32,13 +35,10 @@ func TestPositionHistoryBasic(t *testing.T) {
 
 func TestPositionHistoryCleanup(t *testing.T) {
 	h := NewPositionHistory()
+	now := time.Now()
+	h.cache.now = func() time.Time { return now }
 	h.Update("AA1AA", 1, 2)
-	// Force expiry by back-dating the entry beyond the TTL.
-	h.mu.Lock()
-	e := h.d["AA1AA"]
-	e.at = e.at.Add(-posTTL - 1)
-	h.d["AA1AA"] = e
-	h.mu.Unlock()
+	now = now.Add(posTTL + time.Second)
 
 	if _, _, ok := h.Get("AA1AA"); ok {
 		t.Error("expired entry should not be returned by Get")

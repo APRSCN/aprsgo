@@ -4,12 +4,14 @@ import (
 	"errors"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/APRSCN/aprsgo/internal/metrics"
+
 	"github.com/APRSCN/aprsgo/internal/infra/logger"
-	"github.com/APRSCN/aprsgo/internal/model"
 	"github.com/APRSCN/aprsgo/internal/upgrade"
-	"go.gh.ink/toolbox/data"
+	"github.com/APRSCN/aprsgo/internal/wait"
 	"go.uber.org/zap"
 )
 
@@ -17,62 +19,90 @@ import (
 // packets are short; this bounds memory per read.
 const maxUDPDatagram = 2048
 
-// UDPSubmitServer listens for connectionless APRS-IS "UDP submit" datagrams.
-//
-// Each datagram contains a login envelope followed by one or more packets:
-//
-//	user CALL pass CODE vers SW VER\r\n
-//	PACKET\r\n
-//
-// Authenticated packets are injected with a qAU construct (see ProcessSubmit /
-// SubmitUDP).
-type UDPSubmitServer struct {
-	conn  *net.UDPConn
-	index int
-	stop  chan struct{}
-	wg    sync.WaitGroup
-	stats model.Counters
+// udpServer owns a UDP listener used either for authenticated submission or
+// as the source socket for TCP-associated downstream feeds.
+type udpServer struct {
+	conn        *upgrade.UDPConn
+	owner       atomic.Pointer[listenerPort]
+	lifecycleMu sync.Mutex
+	stopOnce    sync.Once
+	started     bool
+	stop        chan struct{}
+	wg          sync.WaitGroup
+	stats       metrics.Counters
+	feedMu      sync.Mutex
+	feeds       map[*clientSession]struct{}
+	writeMu     sync.Mutex
 }
 
-// NewUDPSubmitServer creates a UDP submit server for the listener at index.
-func NewUDPSubmitServer(index int) *UDPSubmitServer {
-	return &UDPSubmitServer{
-		index: index,
-		stop:  make(chan struct{}),
-	}
+// newUDPServer creates the UDP transport for a listener.
+func newUDPServer(owner *listenerPort) *udpServer {
+	s := &udpServer{stop: make(chan struct{}), feeds: make(map[*clientSession]struct{})}
+	s.owner.Store(owner)
+	return s
 }
 
-// Start begins listening on addr (host:port).
-func (s *UDPSubmitServer) Start(addr string) error {
-	conn, err := upgrade.ListenUDP(addr)
-	if err != nil {
-		return err
+func (s *udpServer) bind(addr string) error {
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	select {
+	case <-s.stop:
+		return net.ErrClosed
+	default:
 	}
-	s.conn = conn
-	logger.L.Info(data.StrConcat("APRS UDP submit listening on ", addr))
+	if s.conn != nil {
+		return errors.New("server already bound")
+	}
+	var err error
+	s.conn, err = upgrade.ListenUDP(addr)
+	return err
+}
+
+func (s *udpServer) start() {
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	select {
+	case <-s.stop:
+		return
+	default:
+	}
+	if s.started || s.conn == nil {
+		return
+	}
+	s.started = true
 	s.wg.Add(2)
 	go s.serve()
 	go s.updateStats()
+}
+
+// Start binds and starts receiving datagrams.
+func (s *udpServer) Start(addr string) error {
+	if err := s.bind(addr); err != nil {
+		return err
+	}
+	s.start()
 	return nil
 }
 
-// Stop closes the UDP socket, ends the serve/stats loops and waits for them.
-func (s *UDPSubmitServer) Stop() {
-	select {
-	case <-s.stop:
-	default:
+// Stop closes the socket and joins the receive and statistics workers.
+func (s *udpServer) Stop() {
+	s.stopOnce.Do(func() {
+		s.lifecycleMu.Lock()
+		defer s.lifecycleMu.Unlock()
 		close(s.stop)
-	}
-	if s.conn != nil {
-		_ = s.conn.Close()
-	}
+		if s.conn != nil {
+			_ = s.conn.Close()
+		}
+	})
+	s.closeFeeds()
 	s.wg.Wait()
 }
 
 // serve reads and processes datagrams until stopped.
-func (s *UDPSubmitServer) serve() {
+func (s *udpServer) serve() {
 	defer s.wg.Done()
-	buf := make([]byte, maxUDPDatagram)
+	buf := make([]byte, maxUDPDatagram+1)
+	var retry wait.SocketBackoff
 	for {
 		n, remote, err := s.conn.ReadFromUDP(buf)
 		if err != nil {
@@ -81,8 +111,17 @@ func (s *UDPSubmitServer) serve() {
 				return
 			default:
 				logger.L.Debug("UDP submit read error", zap.Error(err))
-				continue
 			}
+			if !retry.Wait(s.stop) {
+				return
+			}
+			continue
+		}
+		retry.Reset()
+		s.stats.AddReceivedBytes(uint64(n))
+		if n > maxUDPDatagram {
+			s.stats.AddReceivedErrors(1)
+			continue
 		}
 		s.handleDatagram(string(buf[:n]), remote)
 	}
@@ -91,8 +130,8 @@ func (s *UDPSubmitServer) serve() {
 // updateStats republishes a statistics snapshot to the listener entry once a
 // second, mirroring the TCP server so the status page shows non-zero UDP
 // submit counters. The rates inside the snapshot are averages over
-// model.RateWindow, recomputed when a window closes.
-func (s *UDPSubmitServer) updateStats() {
+// metrics.RateWindow, recomputed when a window closes.
+func (s *udpServer) updateStats() {
 	defer s.wg.Done()
 	ticker := time.NewTicker(1 * time.Second)
 	defer ticker.Stop()
@@ -102,7 +141,7 @@ func (s *UDPSubmitServer) updateStats() {
 			return
 		case <-ticker.C:
 			s.stats.UpdateRates()
-			if l := listenerAt(s.index); l != nil {
+			if l := s.owner.Load(); l != nil {
 				l.SetStats(s.stats.Snapshot())
 			}
 		}
@@ -110,9 +149,12 @@ func (s *UDPSubmitServer) updateStats() {
 }
 
 // handleDatagram parses one datagram's envelope and submits its packets.
-func (s *UDPSubmitServer) handleDatagram(payload string, remote *net.UDPAddr) {
+func (s *udpServer) handleDatagram(payload string, remote *net.UDPAddr) {
+	if l := s.owner.Load(); l == nil || l.Type != "udpsubmit" {
+		return
+	}
 	// Access-control: drop datagrams from addresses the ACL rejects.
-	if l := listenerAt(s.index); l != nil && !l.acl.AllowAddr(remote.AddrPort().Addr()) {
+	if l := s.owner.Load(); l != nil && !l.acl.AllowAddr(remote.AddrPort().Addr()) {
 		logger.L.Debug("UDP submit rejected by ACL", zap.String("remote", remote.String()))
 		return
 	}
@@ -134,11 +176,12 @@ func (s *UDPSubmitServer) handleDatagram(payload string, remote *net.UDPAddr) {
 	}
 
 	for _, pkt := range packets {
-		if err := ProcessSubmit(call, true, pkt, SubmitUDP); err != nil {
+		if err := processSubmit(call, true, pkt, SubmitUDP, remote.AddrPort().Addr()); err != nil {
 			switch {
 			case errors.Is(err, ErrSubmitDuplicate):
 				s.bumpStats(1, 1, 0)
 			case errors.Is(err, ErrSubmitQDrop):
+				s.stats.AddReceivedQDrop(1)
 				s.bumpStats(1, 0, 0)
 			default:
 				s.bumpStats(1, 0, 1)
@@ -152,7 +195,7 @@ func (s *UDPSubmitServer) handleDatagram(payload string, remote *net.UDPAddr) {
 // bumpStats updates the UDP submit cumulative counters (atomic). The derived
 // per-second rates and the published snapshot are refreshed once a second by
 // updateStats.
-func (s *UDPSubmitServer) bumpStats(received, dups, errs uint64) {
+func (s *udpServer) bumpStats(received, dups, errs uint64) {
 	s.stats.AddReceivedPackets(received)
 	s.stats.AddReceivedDups(dups)
 	s.stats.AddReceivedErrors(errs)

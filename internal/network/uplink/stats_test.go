@@ -4,12 +4,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/APRSCN/aprsgo/internal/pkg/historydb"
+	"github.com/APRSCN/aprsgo/internal/metrics"
 )
 
 // newTestSeries returns a small series to record single samples into.
-func newTestSeries() *historydb.Series {
-	return historydb.NewSeries(time.Hour, statsInterval)
+func newTestSeries() *metrics.Series {
+	return metrics.NewSeries(time.Hour, statsInterval)
 }
 
 func TestWindowRate(t *testing.T) {

@@ -1,0 +1,19 @@
+# Container defaults. Set a unique ID and agreed uplinks before public use.
+server:
+  id: N0CALL
+  buff_size: 128
+  max_clients: 128
+  disallow_unverified: true
+  disallow_other_q_protocols: true
+  listeners:
+    - name: clients
+      mode: client
+      protocol: tcp
+      host: 0.0.0.0
+      port: 14580
+  http_status:
+    - host: 0.0.0.0
+      port: 14501
+log:
+  output: stdout
+  level: info

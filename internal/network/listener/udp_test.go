@@ -5,27 +5,25 @@ import (
 	"testing"
 	"time"
 
+	"github.com/APRSCN/aprsgo/internal/dataplane"
 	"github.com/APRSCN/aprsgo/internal/infra/config"
 	"github.com/APRSCN/aprsgo/internal/infra/logger"
-	"github.com/APRSCN/aprsgo/internal/network/uplink"
 	"go.uber.org/zap"
 )
 
-// TestUDPSubmitServerEndToEnd starts the real UDP submit server, sends a
+// TestUDPServerEndToEnd starts the real UDP submit server, sends a
 // datagram, and verifies the packet is injected with a qAU construct.
-func TestUDPSubmitServerEndToEnd(t *testing.T) {
+func TestUDPServerEndToEnd(t *testing.T) {
 	logger.L = zap.NewNop()
 	config.Set(testConfig())
-	uplink.Stream = uplink.NewDataStream(10)
-	ch, unsub := uplink.Stream.Subscribe()
+	dataplane.Default = dataplane.NewBus(10)
+	ch, unsub := dataplane.Default.Subscribe()
 	defer unsub()
 
-	// A listener entry must exist for stats bookkeeping (index 0). We do not
-	// reset Listeners in a defer: server goroutines may still touch it briefly
-	// after Stop, and each test re-sets Listeners at its start anyway.
-	Listeners = []*Listener{{Name: "udp-test", Protocol: "udp"}}
+	// The server holds this listener directly for ACL and statistics.
+	ports = []*listenerPort{{Name: "udp-test", Protocol: "udp", Type: "udpsubmit"}}
 
-	srv := NewUDPSubmitServer(0)
+	srv := newUDPServer(ports[0])
 	if err := srv.Start("127.0.0.1:0"); err != nil {
 		t.Fatalf("start udp server: %v", err)
 	}

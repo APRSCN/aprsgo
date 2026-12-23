@@ -6,21 +6,28 @@ import (
 )
 
 func TestDupeChecker(t *testing.T) {
-	d := NewDupeChecker(50 * time.Millisecond)
+	const window = 30 * time.Second
+	d := NewDupeChecker(window)
+	now := time.Unix(100, 0)
+	d.now = func() time.Time { return now }
 
-	if d.Seen("A>B:>hi") {
+	if mustSeen(t, d, "A>B:>hi") {
 		t.Error("first sighting should not be a duplicate")
 	}
-	if !d.Seen("A>B:>hi") {
+	if !mustSeen(t, d, "A>B:>hi") {
 		t.Error("immediate repeat should be a duplicate")
 	}
-	if d.Seen("A>B:>other") {
+	if mustSeen(t, d, "A>B:>other") {
 		t.Error("different packet should not be a duplicate")
 	}
 
-	// After the window expires, the same packet is no longer a duplicate.
-	time.Sleep(70 * time.Millisecond)
-	if d.Seen("A>B:>hi") {
+	now = now.Add(window - time.Nanosecond)
+	if !mustSeen(t, d, "A>B:>hi") {
+		t.Fatal("packet expired too early")
+	}
+	// A repeat immediately before expiry must not restart the window
+	now = now.Add(time.Nanosecond)
+	if mustSeen(t, d, "A>B:>hi") {
 		t.Error("repeat after window should not be a duplicate")
 	}
 }
@@ -30,22 +37,22 @@ func TestDupeChecker(t *testing.T) {
 func TestDupeCheckerIgnoresPath(t *testing.T) {
 	d := NewDupeChecker(time.Minute)
 
-	if d.Seen("CALL>APRS,WIDE1-1:>status") {
+	if mustSeen(t, d, "CALL>APRS,WIDE1-1:>status") {
 		t.Error("first sighting should not be a duplicate")
 	}
-	if !d.Seen("CALL>APRS,qAO,IGATE:>status") {
+	if !mustSeen(t, d, "CALL>APRS,qAO,IGATE:>status") {
 		t.Error("same source+info via a different path should be a duplicate")
 	}
-	if !d.Seen("CALL>APRS,DIGI1*,DIGI2*,qAR,X:>status") {
+	if !mustSeen(t, d, "CALL>APRS,DIGI1*,DIGI2*,qAR,X:>status") {
 		t.Error("same source+info via yet another path should be a duplicate")
 	}
 
 	// A different source is not a duplicate even with the same info field.
-	if d.Seen("OTHER>APRS:>status") {
+	if mustSeen(t, d, "OTHER>APRS:>status") {
 		t.Error("different source should not be a duplicate")
 	}
 	// A different info field is not a duplicate.
-	if d.Seen("CALL>APRS:>different") {
+	if mustSeen(t, d, "CALL>APRS:>different") {
 		t.Error("different info field should not be a duplicate")
 	}
 }
@@ -58,7 +65,7 @@ func TestDupeCheckerVariants(t *testing.T) {
 		first string
 		dupe  string
 	}{
-		{"trailing space", "C>AP:>hello", "C>AP:>hello  "},
+
 		{"trailing space reversed", "C>AP:>hello   ", "C>AP:>hello"},
 		{"high bit cleared", "C>AP:>caf\xe9", "C>AP:>caf\x69"},
 		{"high bit to space", "C>AP:>caf\xe9", "C>AP:>caf "},
@@ -71,10 +78,10 @@ func TestDupeCheckerVariants(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			d := NewDupeChecker(time.Minute)
-			if d.Seen(tc.first) {
+			if mustSeen(t, d, tc.first) {
 				t.Fatalf("first sighting %q should not be a duplicate", tc.first)
 			}
-			if !d.Seen(tc.dupe) {
+			if !mustSeen(t, d, tc.dupe) {
 				t.Errorf("corrupted copy %q of %q should be a duplicate", tc.dupe, tc.first)
 			}
 		})
@@ -85,10 +92,34 @@ func TestDupeCheckerVariants(t *testing.T) {
 // matching and still suppresses exact repeats.
 func TestDupeCheckerNoInfoField(t *testing.T) {
 	d := NewDupeChecker(time.Minute)
-	if d.Seen("garbage-no-colon") {
+	if mustSeen(t, d, "garbage-no-colon") {
 		t.Error("first sighting should not be a duplicate")
 	}
-	if !d.Seen("garbage-no-colon") {
+	if !mustSeen(t, d, "garbage-no-colon") {
 		t.Error("exact repeat should be a duplicate")
 	}
+}
+
+func TestDupeDestinationAndMangleDirection(t *testing.T) {
+	d := NewDupeChecker(time.Minute)
+	for _, packet := range []string{
+		"CALL>DEST1:>hello", "CALL>DEST2:>hello", "CALL>DEST1:>hello ",
+		"call>DEST1:>hello", "CALL>dest1:>hello", "CALL-1>DEST1:>hello",
+	} {
+		if mustSeen(t, d, packet) {
+			t.Errorf("distinct packet suppressed: %q", packet)
+		}
+	}
+	if !mustSeen(t, d, "CALL>DEST1-7,NEWPATH:>hello") {
+		t.Fatal("destination SSID should be ignored")
+	}
+}
+
+func mustSeen(t *testing.T, d *DupeChecker, packet string) bool {
+	t.Helper()
+	duplicate, err := d.Seen(packet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return duplicate
 }

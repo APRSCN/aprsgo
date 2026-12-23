@@ -1,5 +1,8 @@
+# First run is local only. Use assigned credentials and agreed hubs before
+# exposing a client port. See deploy/tier2.example.conf for a regional node
 server:
-  # Buff size setting (KB)
+  # Default buffer budget in KiB. The input reader is clamped to wire limits
+  # and pending output includes writes in progress
   buff_size: 128
   # Custom processor name
   # Only used when we can not get CPU info; left unset, a generic
@@ -11,7 +14,7 @@ server:
   passcode: "0"
 
   # Global maximum simultaneous clients across all listeners (0 = unlimited).
-  max_clients: 0
+  max_clients: 128
   # Idle disconnect timeout for clients, in seconds (0 = built-in default of
   # 48 hours). Liveness is enforced by TCP keepalive, so this is intentionally
   # long; lower it only if you want to drop quiet stations sooner.
@@ -20,45 +23,49 @@ server:
   # (0 = built-in default 30).
   login_timeout: 0
   # Idle disconnect timeout for the upstream uplink, in seconds
-  # (0 = built-in default 30).
+  # (0 = built-in default 90).
   upstream_timeout: 0
 
-  # Security toggles.
-  # Drop relayed packets from unverified (bad/no passcode) clients. They may
-  # still query the server and have their own position recorded.
-  disallow_unverified: false
+  # Reject transit TCPXX/qAX packets and suppress invalid-login replies for
+  # local unverified uploads. Local unverified input NEVER relays with either
+  # setting; its own position updates only that session's m/ centre
+  disallow_unverified: true
   # Accepted q-construct protocol id letter (default "A").
   q_protocol_id: "A"
   # Drop packets whose q-construct uses a different protocol id.
-  disallow_other_q_protocols: false
+  disallow_other_q_protocols: true
   # Reject logins whose callsign matches any of these globs (case-insensitive).
   #  disallow_login_call:
   #    - "N0CALL"
   #    - "NOCALL"
   # Drop packets whose source callsign matches any of these globs
-  # (N0CALL / NOCALL / SERVER are always rejected).
+  # (prefixes N0CALL* / NOCALL* / SERVER* are always rejected).
   #  disallow_source_call:
   #    - "MYCALL-*"
 
-  # Setting of http status panel
+  # Shared HTTP status and packet-submission endpoint.
   status:
-    host: "[::]"
+    host: "127.0.0.1"
     port: 14501
-  # Setting of aprs server
   # Mode: fullfeed [Everything] / client [Client-defined filters] /
-  #       dupefeed [Everything incl. duplicates, receive-only, hidden]
+  #       clientonly [User filters with client-only Q conversion] /
+  #       dupefeed [Duplicates only, TAB-prefixed, receive-only] /
+  #       udpsubmit [Authenticated UDP uploads only]
+  # igate and userfilter are aliases for client.
+  # UDP fullfeed/client/dupefeed sockets supply a TCP client's UDP downstream
+  # on the same port. Their incoming datagrams are discarded. TCP owns filters.
   listeners:
     -
       name: "Full Feed"
       mode: "fullfeed"
       protocol: "tcp"
-      host: "[::]"
+      host: "127.0.0.1"
       port: 10152
       visible: "hidden"
       # Per-listener overrides (all optional):
       #  max_clients: 200        # cap clients on this port (0 = global cap)
-      #  ibuf_size: 128          # input reader buffer, KB (0 = global buff_size)
-      #  obuf_size: 256          # output queue size, KB (0 = global buff_size)
+      #  ibuf_size: 128          # reader budget, KiB (0 = global buff_size)
+      #  obuf_size: 256          # pending output budget, KiB (0 = global buff_size)
       #  acl:                    # ordered allow/deny rules; default deny when set
       #    - "allow 10.0.0.0/8"
       #    - "allow 2001:db8::/32"
@@ -72,7 +79,7 @@ server:
     - name: "Client-Defined Filters"
       mode: "client"
       protocol: "tcp"
-      host: "[::]"
+      host: "127.0.0.1"
       port: 14580
   #    - name: "APRS-IS over TLS"
   #      mode: "client"
@@ -86,6 +93,7 @@ server:
   #      # certificate (callsign in its CN or amateur-radio OID) matches its
   #      # login is accepted as verified without a passcode.
   #      client_ca: "certs/client-ca.crt"
+  # SCTP requires Linux kernel support
   #    - name: "APRS-IS over SCTP (Linux only)"
   #      mode: "client"
   #      protocol: "sctp"
@@ -113,15 +121,20 @@ server:
   #      protocol: "tcp"
   #      host: "[::]"
   #      port: 10153
-  # Setting of uplink
-  # Mode: full [Full Feed] / ro [Read-Only]
-  uplinks:
-    -
-      name: "Core Rotate"
-      mode: "full"
-      protocol: "tcp"
-      host: "rotate.aprs.net"
-      port: 10152
+  #    - name: "UDP submit"
+  #      mode: "udpsubmit"
+  #      protocol: "udp"
+  #      host: "[::]"
+  #      port: 8080
+  # Use one failover group of full feeds for a regional server
+  # For receive-only operation use ro or a separate set of multiro feeds
+  uplinks: []
+  # uplinks:
+  #   - name: "Assigned hub"
+  #     mode: "full"
+  #     protocol: "tcp"
+  #     host: "assigned-hub.invalid"
+  #     port: 10152
   # Core peers: server-to-server links exchanging raw APRS lines.
   # 'host'/'port' is the LOCAL bind address (UDP socket and/or TCP listener,
   # depending on the peers' transports). Each peer chooses its own transport
@@ -155,11 +168,11 @@ server:
   #          host: "192.0.2.10"
   #          port: 16404
   #          protocol: "tcp"
-# Info of server admin
+# Server operator contact.
 admin:
   name: "Name, MYCALL"
   email: "email@example.com"
-# Config of system log
+# Rotating application log.
 log:
   file: "logs/app.log"
   max_size: 100

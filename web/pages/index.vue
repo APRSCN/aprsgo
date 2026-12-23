@@ -103,7 +103,8 @@ function onClientSortChange({ prop, order }: { prop: string; order: 'ascending' 
 }
 
 const server = computed(() => status.value?.server)
-const uplink = computed(() => status.value?.uplink)
+const uplinks = computed(() => status.value?.uplinks ?? [])
+const anyUplinkUp = computed(() => uplinks.value.some(link => link.up))
 const peers = computed(() => status.value?.peers ?? [])
 const listeners = computed(() => status.value?.listeners ?? [])
 const clients = computed(() => clientList.value?.clients ?? [])
@@ -210,7 +211,7 @@ function onLocaleChange(code: string) {
             </el-dropdown-menu>
           </template>
         </el-dropdown>
-        <el-tag v-if="uplink?.up" type="success" effect="dark">{{ t('header.uplinkOnline') }}</el-tag>
+        <el-tag v-if="anyUplinkUp" type="success" effect="dark">{{ t('header.uplinkOnline') }}</el-tag>
         <el-tag v-else type="info" effect="dark">{{ t('header.noUplink') }}</el-tag>
         <el-tag v-if="peers.length" type="warning" effect="dark">{{ t('header.peers', { n: peers.length }) }}</el-tag>
       </div>
@@ -259,13 +260,17 @@ function onLocaleChange(code: string) {
         </el-card>
       </div>
 
+      <el-alert v-if="status?.data_plane?.overflows" class="mb-4" type="warning" :closable="false"
+        :title="t('links.busLoss', { dropped: status.data_plane.dropped, abandoned: status.data_plane.abandoned })" />
+
       <!-- Uplink -->
       <el-card class="mb-6" shadow="never">
         <template #header>
           <span class="font-medium">{{ t('uplink.title') }}</span>
           <span class="ml-2 text-xs text-gray-400">{{ t('uplink.subtitle') }}</span>
         </template>
-        <div v-if="uplink">
+        <div v-for="uplink in uplinks" :key="uplink.group" class="mb-4">
+          <div class="mb-2 font-medium">{{ uplink.group }} · {{ t(`links.state.${uplink.state}`) }}</div>
           <el-descriptions :column="3" border size="small">
             <el-descriptions-item :label="t('uplink.serverId')">{{ uplink.server_id || '-' }}</el-descriptions-item>
             <el-descriptions-item :label="t('uplink.software')">{{ uplink.server || '-' }}</el-descriptions-item>
@@ -280,9 +285,12 @@ function onLocaleChange(code: string) {
             <el-descriptions-item :label="t('uplink.packetsRxTx')">{{ formatNumber(uplink.packet_rx) }} / {{ formatNumber(uplink.packet_tx) }}</el-descriptions-item>
             <el-descriptions-item :label="t('uplink.rxDupErr')">{{ formatNumber(uplink.packet_rx_dup) }} / {{ formatNumber(uplink.packet_rx_err) }}</el-descriptions-item>
             <el-descriptions-item :label="t('uplink.bytesRate')">{{ formatRate(uplink.bytes_rx_rate) }} / {{ formatRate(uplink.bytes_tx_rate) }}</el-descriptions-item>
+            <el-descriptions-item :label="t('links.queue')">{{ uplink.queue.pending }} / {{ uplink.queue.capacity }}</el-descriptions-item>
+            <el-descriptions-item :label="t('links.loss')">{{ formatNumber(uplink.queue.dropped + uplink.queue.abandoned + uplink.output.dropped_packets) }}</el-descriptions-item>
+            <el-descriptions-item :label="t('links.lastError')">{{ uplink.last_error || '-' }}</el-descriptions-item>
           </el-descriptions>
         </div>
-        <el-empty v-else :description="t('uplink.none')" :image-size="60" />
+        <el-empty v-if="!uplinks.length" :description="t('uplink.none')" :image-size="60" />
       </el-card>
 
       <!-- Core peers -->
@@ -294,6 +302,20 @@ function onLocaleChange(code: string) {
         <el-table :data="peers" size="small" stripe>
           <el-table-column prop="name" :label="t('peers.name')" min-width="160" />
           <el-table-column prop="id" :label="t('peers.serverId')" min-width="120" />
+          <el-table-column prop="group" :label="t('links.group')" min-width="100" />
+          <el-table-column :label="t('links.status')" min-width="160">
+            <template #default="{ row }">{{ row.protocol }} · {{ t(`links.state.${row.state}`) }}</template>
+          </el-table-column>
+          <el-table-column :label="t('links.lastRxTx')" min-width="160">
+            <template #default="{ row }">{{ timeAgo(row.last_rx) }} / {{ timeAgo(row.last_tx) }}</template>
+          </el-table-column>
+          <el-table-column :label="t('uplink.packetsRxTx')" min-width="140">
+            <template #default="{ row }">{{ formatNumber(row.statistics.received_packets) }} / {{ formatNumber(row.statistics.sent_packets) }}</template>
+          </el-table-column>
+          <el-table-column :label="t('links.loss')" min-width="100">
+            <template #default="{ row }">{{ formatNumber(row.queue.dropped + row.queue.abandoned + row.statistics.dropped_packets) }}</template>
+          </el-table-column>
+          <el-table-column prop="last_error" :label="t('links.lastError')" min-width="180" />
           <el-table-column :label="t('peers.address')" min-width="200">
             <template #default="{ row }">
               <a :href="serverStatusLink(row.addr)" target="_blank" class="text-blue-600 hover:underline">{{ row.addr }}</a>

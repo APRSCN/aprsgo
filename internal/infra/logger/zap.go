@@ -11,16 +11,15 @@ import (
 	"gopkg.in/natefinch/lumberjack.v2"
 )
 
+// L is installed once before starting workers and remains valid through shutdown.
 var L *zap.Logger
+var logLevel = zap.NewAtomicLevel()
+var logFile *lumberjack.Logger
+var systemLog io.Closer
 
-func Init() {
-	// Set log level
-	var level zapcore.Level
-	if config.Debug() {
-		level = zap.DebugLevel
-	} else {
-		level = zap.InfoLevel
-	}
+// Init validates file output and installs the process logger.
+func Init() error {
+	Reload()
 
 	// Create config
 	encoderConfig := zapcore.EncoderConfig{
@@ -45,28 +44,48 @@ func Init() {
 
 	cores := make([]zapcore.Core, 0)
 
+	settings := config.Get().Log
+	out := os.Stdout
+	if settings.Output == "stderr" {
+		out = os.Stderr
+	}
 	stdoutCore := zapcore.NewCore(
 		zapcore.NewConsoleEncoder(encoderConfig),
-		zapcore.Lock(os.Stdout),
-		level,
+		zapcore.Lock(out),
+		logLevel,
 	)
-	cores = append(cores, stdoutCore)
+	switch settings.Output {
+	case "syslog":
+		out, err := openSyslog(settings.Name)
+		if err != nil {
+			return err
+		}
+		systemLog = out
+		cores = append(cores, priorityCore(encoderConfig, out, logLevel))
+	case "file":
+	default:
+		cores = append(cores, stdoutCore)
+	}
 
 	// Output to log file
-	if config.Get().Log.File != "" {
+	if settings.File != "" {
 		fileWriter := &lumberjack.Logger{
-			Filename:   config.Get().Log.File,
-			MaxSize:    config.Get().Log.MaxSize,
-			MaxBackups: config.Get().Log.MaxBackups,
-			MaxAge:     config.Get().Log.MaxAge,
-			Compress:   config.Get().Log.Compress,
+			Filename:   settings.File,
+			MaxSize:    settings.MaxSize,
+			MaxBackups: settings.MaxBackups,
+			MaxAge:     settings.MaxAge,
+			Compress:   settings.Compress,
 			LocalTime:  true,
 		}
 
+		if _, err := fileWriter.Write(nil); err != nil {
+			return err
+		}
+		logFile = fileWriter
 		fileCore := zapcore.NewCore(
 			zapcore.NewJSONEncoder(encoderConfig),
 			zapcore.AddSync(fileWriter),
-			level,
+			logLevel,
 		)
 		cores = append(cores, fileCore)
 	}
@@ -75,11 +94,41 @@ func Init() {
 	core := zapcore.NewTee(cores...)
 
 	// Create zap logger
-	L = zap.New(core, zap.AddCaller(), zap.AddStacktrace(zap.ErrorLevel))
+	L = zap.New(core, zap.AddCaller(), zap.AddStacktrace(zap.DPanicLevel))
 
-	L.Debug("logger initialized")
+	L.Debug("logger initialised")
+	return nil
 }
 
+// Reload applies the debug flag without replacing the logger used by workers.
+func Reload() {
+	level := zap.InfoLevel
+	switch config.Get().Log.Level {
+	case "debug":
+		level = zap.DebugLevel
+	case "warn", "warning":
+		level = zap.WarnLevel
+	case "error", "err", "crit", "critical", "alert", "emerg":
+		level = zap.ErrorLevel
+	case "":
+		if config.Debug() {
+			level = zap.DebugLevel
+		}
+	}
+	logLevel.SetLevel(level)
+}
+
+// Cleanup flushes all sinks and closes the log file after workers stop.
 func Cleanup() {
-	_ = L.Sync()
+	if L != nil {
+		_ = L.Sync()
+	}
+	if logFile != nil {
+		_ = logFile.Close()
+		logFile = nil
+	}
+	if systemLog != nil {
+		_ = systemLog.Close()
+		systemLog = nil
+	}
 }

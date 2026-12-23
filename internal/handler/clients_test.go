@@ -4,12 +4,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/APRSCN/aprsgo/internal/model"
+	"github.com/APRSCN/aprsgo/internal/handler/api"
 )
 
-func testClientList() []*model.ReturnClient {
+func testClientList() []*api.ReturnClient {
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	return []*model.ReturnClient{
+	return []*api.ReturnClient{
 		{ID: "BG2ABC-1", Addr: "192.0.2.10:1000", Port: 14580, Uptime: base.Add(2 * time.Hour), BytesTX: 300},
 		{ID: "bh1def", Addr: "192.0.2.11:1001", Port: 14580, Uptime: base.Add(1 * time.Hour), BytesTX: 100},
 		{ID: "BA3XYZ", Addr: "192.0.2.12:1002", Port: 10152, Uptime: base, BytesTX: 200},
@@ -18,7 +18,7 @@ func testClientList() []*model.ReturnClient {
 	}
 }
 
-func ids(clients []*model.ReturnClient) []string {
+func ids(clients []*api.ReturnClient) []string {
 	out := make([]string, 0, len(clients))
 	for _, c := range clients {
 		out = append(out, c.ID+"@"+c.Addr)

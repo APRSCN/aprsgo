@@ -7,7 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/APRSCN/aprsgo/internal/model"
+	"github.com/APRSCN/aprsgo/internal/handler/api"
+
 	"github.com/APRSCN/aprsgo/internal/network/listener"
 	"github.com/gofiber/fiber/v3"
 )
@@ -26,9 +27,7 @@ const (
 //   - sort:      sort key (default "uptime"; unknown keys fall back to it)
 //   - order:     "asc" (default) or "desc"
 //
-// The default order (uptime ascending, i.e. longest-connected first) is stable
-// across refreshes: rows keep their position and new connections append at the
-// end, instead of jumping around with Go's random map iteration order.
+// The default order is longest-connected first, with deterministic tie breakers.
 func Clients(c fiber.Ctx) error {
 	sortKey := c.Query("sort", defaultClientsSort)
 	if !validClientSortKey(sortKey) {
@@ -36,10 +35,14 @@ func Clients(c fiber.Ctx) error {
 	}
 	desc := strings.EqualFold(c.Query("order"), "desc")
 
-	clients := make([]*model.ReturnClient, 0)
+	clients := make([]*api.ReturnClient, 0)
 	for _, v := range listener.ClientsSnapshot() {
-		clients = append(clients, &model.ReturnClient{
-			At:           v.At,
+		if v.Hidden {
+			continue
+		}
+		clients = append(clients, &api.ReturnClient{
+			At:    v.At,
+			Queue: queueView(v.Queue), Output: outputView(v.Stats),
 			Port:         v.Port,
 			ID:           v.ID,
 			Verified:     v.Verified,
@@ -52,6 +55,7 @@ func Clients(c fiber.Ctx) error {
 			Filter:       v.Filter,
 			OutQ:         v.OutQ,
 			MsgRcpts:     v.MsgRcpts,
+			UDPPort:      v.UDPPort,
 			PacketRX:     v.Stats.ReceivedPackets,
 			PacketRXDup:  v.Stats.ReceivedDups,
 			PacketRXErr:  v.Stats.ReceivedErrors,
@@ -71,7 +75,7 @@ func Clients(c fiber.Ctx) error {
 	pageSize := queryInt(c, "page_size", defaultClientsPageSize)
 	start, end, page, pageSize := clientsPage(len(clients), page, pageSize)
 
-	return model.RespSuccess(c, model.ReturnClientList{
+	return api.RespSuccess(c, api.ReturnClientList{
 		Total:    len(clients),
 		Page:     page,
 		PageSize: pageSize,
@@ -141,8 +145,8 @@ func validClientSortKey(key string) bool {
 // sortClients sorts the list by the given key. Ties always fall through to
 // (ID, Addr, Port) ascending so the resulting order is fully deterministic —
 // equal-valued rows cannot swap places between refreshes.
-func sortClients(clients []*model.ReturnClient, key string, desc bool) {
-	slices.SortFunc(clients, func(a, b *model.ReturnClient) int {
+func sortClients(clients []*api.ReturnClient, key string, desc bool) {
+	slices.SortFunc(clients, func(a, b *api.ReturnClient) int {
 		c := compareClients(a, b, key)
 		if desc {
 			c = -c
@@ -161,7 +165,7 @@ func sortClients(clients []*model.ReturnClient, key string, desc bool) {
 }
 
 // compareClients compares a single sort key of two clients.
-func compareClients(a, b *model.ReturnClient, key string) int {
+func compareClients(a, b *api.ReturnClient, key string) int {
 	switch key {
 	case "id":
 		return cmpFold(a.ID, b.ID)

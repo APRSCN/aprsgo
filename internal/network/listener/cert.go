@@ -3,37 +3,64 @@ package listener
 import (
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/asn1"
+	"errors"
 	"net"
 	"strings"
-)
 
-// callsignOID is the object identifier carrying the operator callsign in
-// amateur-radio client certificates (the TrustedQSL/LoTW convention). When
-// present it is preferred over the certificate's Common Name.
-var callsignOID = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 12348, 1, 1}
+	"github.com/APRSCN/aprsgo/internal/security/trust"
+	"github.com/APRSCN/aprsutils"
+)
 
 // rootCall returns the callsign with any SSID suffix removed, upper-cased and
 // trimmed, for case-insensitive comparison.
 func rootCall(s string) string {
-	s = strings.ToUpper(strings.TrimSpace(s))
+	s = strings.TrimSpace(s)
+	if !aprsutils.ValidateCallsign(s) {
+		return ""
+	}
+	s = strings.ToUpper(s)
 	if i := strings.IndexByte(s, '-'); i >= 0 {
 		s = s[:i]
 	}
 	return s
 }
 
-// callsignFromCert extracts the operator callsign from a client certificate:
-// the dedicated callsign OID if present, otherwise the Subject Common Name.
-func callsignFromCert(cert *x509.Certificate) string {
-	for _, n := range cert.Subject.Names {
-		if n.Type.Equal(callsignOID) {
-			if s, ok := n.Value.(string); ok && s != "" {
-				return s
-			}
-		}
+// authenticateCertificate is called with the session lock held before any
+// login state or packet subscription can be used to authorise traffic.
+func (c *clientSession) authenticateCertificate(call string) (bool, error) {
+	l := c.listenerConfig
+	if l == nil || !l.requireCert {
+		return verifiedByCert(c.conn, call), nil
 	}
-	return cert.Subject.CommonName
+	conn, ok := c.conn.(*tls.Conn)
+	if !ok || l.authority == nil {
+		return false, trust.ErrNoCertificate
+	}
+	chain := conn.ConnectionState().PeerCertificates
+	if err := l.authority.Verify(chain, x509.ExtKeyUsageClientAuth); err != nil {
+		return false, err
+	}
+	if !trust.Matches(chain[0], call) {
+		return false, trust.ErrIdentity
+	}
+	return true, nil
+}
+
+func certificateRefusal(err error) string {
+	const failed = "Client certificate authentication failed: "
+	const rejected = "Client certificate not accepted: "
+	switch {
+	case errors.Is(err, trust.ErrNoCertificate):
+		return failed + "Peer did not present a certificate"
+	case errors.Is(err, trust.ErrIdentity):
+		return failed + "Certificate callsign does not match login username"
+	case errors.Is(err, trust.ErrRevoked):
+		return rejected + trust.ErrRevoked.Error()
+	case errors.Is(err, trust.ErrMissingCRL):
+		return rejected + trust.ErrMissingCRL.Error()
+	default:
+		return rejected + "certificate verification failed"
+	}
 }
 
 // verifiedByCert reports whether the connection is a TLS connection presenting
@@ -55,5 +82,5 @@ func verifiedByCert(conn net.Conn, loginCall string) bool {
 	if want == "" {
 		return false
 	}
-	return rootCall(callsignFromCert(st.PeerCertificates[0])) == want
+	return rootCall(trust.CallsignOrCommonName(st.PeerCertificates[0])) == want
 }

@@ -3,19 +3,16 @@
   "header.uplinkOnline": "上行連線中",
   "header.noUplink": "無上行連線",
   "header.peers": "{n} 個對等",
-
   "card.serverId": "伺服器 ID",
   "card.uptime": "執行時間",
   "card.onlineClients": "線上用戶端",
   "card.cpu": "CPU",
-
   "totals.packetsRx": "上行累計接收封包",
   "totals.packetsTx": "上行累計傳送封包",
   "totals.bytesRx": "上行累計接收位元組",
   "totals.bytesTx": "上行累計傳送位元組",
   "totals.dupes": "已丟棄重複封包",
   "totals.positionCache": "位置快取",
-
   "server.title": "伺服器",
   "server.version": "版本",
   "server.admin": "管理員",
@@ -23,7 +20,6 @@
   "server.osArch": "系統 / 架構",
   "server.cpuModel": "CPU 型號",
   "server.time": "時間",
-
   "memory.title": "記憶體",
   "memory.systemTotal": "系統總量",
   "memory.systemUsed": "系統已用",
@@ -36,9 +32,8 @@
   "memory.mallocs": "分配次數",
   "memory.frees": "釋放次數",
   "memory.gcPause": "GC 暫停總計",
-
   "uplink.title": "上行鏈路",
-  "uplink.subtitle": "上級伺服器（單向；本機為子節點）",
+  "uplink.subtitle": "上行鏈路",
   "uplink.serverId": "伺服器 ID",
   "uplink.software": "軟體",
   "uplink.configuredHost": "設定地址",
@@ -50,20 +45,17 @@
   "uplink.rxDupErr": "接收 重複 / 錯誤",
   "uplink.bytesRate": "位元組 收/傳 每秒",
   "uplink.none": "未連接上行",
-
   "peers.title": "對等鏈路",
   "peers.subtitle": "對稱的伺服器間鏈路（雙向）",
   "peers.name": "名稱",
   "peers.serverId": "伺服器 ID",
   "peers.address": "地址",
-
   "stats.title": "統計",
   "stats.uplinkPacketRX": "上行接收封包",
   "stats.uplinkPacketTX": "上行傳送封包",
   "stats.uplinkBytesRX": "上行接收位元組",
   "stats.uplinkBytesTX": "上行傳送位元組",
   "stats.memory": "處理程序記憶體 (MB)",
-
   "listeners.title": "監聽器",
   "listeners.name": "名稱",
   "listeners.mode": "模式",
@@ -74,7 +66,6 @@
   "listeners.pktsTxRx": "封包 傳/收",
   "listeners.bytesTxRx": "位元組 傳/收",
   "listeners.txRxRate": "傳/收 每秒",
-
   "clients.title": "用戶端 ({n})",
   "clients.port": "連接埠",
   "clients.username": "使用者名稱",
@@ -94,7 +85,22 @@
   "clients.outQ": "輸出佇列",
   "clients.msgRcpts": "訊息收件人",
   "clients.filter": "篩選器",
-
   "footer.text": "由 APRSGo 驅動 · 狀態每 3 秒重新整理 · 圖表每 60 秒重新整理",
-  "lang.label": "語言"
+  "lang.label": "語言",
+  "links.group": "Group",
+  "links.queue": "Pending / capacity",
+  "links.loss": "Discarded packets",
+  "links.lastError": "Last observed error",
+  "links.lastRxTx": "Last RX / TX",
+  "links.busLoss": "Distribution queues: {dropped} rejected, {abandoned} discarded on stop",
+  "links.state.waiting": "Waiting",
+  "links.state.connecting": "Connecting",
+  "links.state.up": "Connected",
+  "links.state.connected": "Connected",
+  "links.state.disconnected": "Disconnected",
+  "links.state.backoff": "Retrying",
+  "links.state.stopped": "Stopped",
+  "links.state.congested": "Congested",
+  "links.state.connectionless": "Connectionless; liveness unknown",
+  "links.status": "State"
 }

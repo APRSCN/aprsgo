@@ -1,34 +1,39 @@
 package system
 
 import (
+	"context"
 	"os"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/APRSCN/aprsgo/internal/metrics"
+
 	"github.com/APRSCN/aprsgo/internal/infra/logger"
-	"github.com/APRSCN/aprsgo/internal/model"
-	"github.com/APRSCN/aprsgo/internal/pkg/historydb"
+	"github.com/APRSCN/aprsgo/internal/wait"
 	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/shirou/gopsutil/v4/mem"
 	"github.com/shirou/gopsutil/v4/process"
 )
 
-// status holds the latest system status behind an atomic pointer so the
-// daemon can publish a fresh snapshot while the status HTTP handler reads it
-// concurrently without a data race.
-var status atomic.Pointer[model.SystemStatus]
+// status publishes immutable samples to concurrent status readers.
+var status atomic.Pointer[SystemStatus]
 
 // Snapshot returns the latest system status (zero value until the daemon has
 // published its first sample).
-func Snapshot() model.SystemStatus {
+func Snapshot() SystemStatus {
 	if p := status.Load(); p != nil {
 		return *p
 	}
-	return model.SystemStatus{}
+	return SystemStatus{}
 }
 
-var StatsMemory *historydb.Series
+var memoryHistory = metrics.NewSeries(statsRetention, statsInterval)
+
+var lifecycleMu sync.Mutex
+var cancelDaemon context.CancelFunc
+var daemonDone chan struct{}
 
 const (
 	statsRetention = 72 * time.Hour
@@ -40,32 +45,38 @@ const (
 	staleWindow = 2 * statsInterval
 )
 
-// Daemon is the system daemon
-func Daemon() {
+// daemon samples system status until the service context is cancelled.
+func daemon(ctx context.Context) {
+	cpuModel := detectCPUModel(ctx, cpu.InfoWithContext)
 	lastHistoryDBRecord := time.Now().Add(-1 * statsInterval)
 
-	for {
-		// Get time now
+	for ctx.Err() == nil {
 		now := time.Now()
 		var cpuPercent, memTotal, memUsed float64
 
 		// Get CPU per cent (cpu.Percent blocks for the sample interval, so this
 		// loop is naturally paced; back off on error to avoid a tight spin).
-		for {
-			percent, err := cpu.Percent(time.Second, false)
+		for ctx.Err() == nil {
+			percent, err := cpu.PercentWithContext(ctx, time.Second, false)
 			if err != nil || len(percent) == 0 {
-				time.Sleep(time.Second)
+				if !wait.SleepOrStop(ctx.Done(), time.Second) {
+					return
+				}
 				continue
 			}
 			cpuPercent = percent[0]
 			break
 		}
 
-		// Get system memory status
-		for {
-			memInfo, err := mem.VirtualMemory()
+		if ctx.Err() != nil {
+			return
+		}
+		for ctx.Err() == nil {
+			memInfo, err := mem.VirtualMemoryWithContext(ctx)
 			if err != nil {
-				time.Sleep(time.Second)
+				if !wait.SleepOrStop(ctx.Done(), time.Second) {
+					return
+				}
 				continue
 			}
 			memTotal = float64(memInfo.Total) / 1024 / 1024
@@ -73,24 +84,30 @@ func Daemon() {
 			break
 		}
 
-		// Get self memory status
-		p, err := process.NewProcess(int32(os.Getpid()))
+		if ctx.Err() != nil {
+			return
+		}
+		p, err := process.NewProcessWithContext(ctx, int32(os.Getpid()))
 		if err != nil {
-			time.Sleep(time.Second)
+			if !wait.SleepOrStop(ctx.Done(), time.Second) {
+				return
+			}
 			continue
 		}
-		memInfo, err := p.MemoryInfo()
+		memInfo, err := p.MemoryInfoWithContext(ctx)
 		if err != nil {
-			time.Sleep(time.Second)
+			if !wait.SleepOrStop(ctx.Done(), time.Second) {
+				return
+			}
 			continue
 		}
 		var m runtime.MemStats
 		runtime.ReadMemStats(&m)
 
-		// Build and publish the snapshot atomically.
-		snap := model.SystemStatus{
+		snap := SystemStatus{
+			Model:   cpuModel,
 			Percent: cpuPercent,
-			Memory: model.Memory{
+			Memory: Memory{
 				Total:             memTotal,
 				Used:              memUsed,
 				Self:              float64(memInfo.RSS) / 1024 / 1024,
@@ -111,13 +128,10 @@ func Daemon() {
 
 		if since := now.Sub(lastHistoryDBRecord); since >= statsInterval {
 			if since > staleWindow {
-				// The daemon did not run for part of the interval, so nothing
-				// is known about it: break the line rather than implying the
-				// last value held all along.
-				StatsMemory.RecordGap()
+				// Mark a missed sampling interval instead of interpolating it.
+				memoryHistory.RecordGap()
 			} else {
-				// Record new data
-				StatsMemory.Record(snap.Memory.Self)
+				memoryHistory.Record(snap.Memory.Self)
 			}
 
 			lastHistoryDBRecord = time.Now()
@@ -125,13 +139,31 @@ func Daemon() {
 	}
 }
 
-// Init inits system daemon
+// Init starts the system sampler once.
 func Init() {
-	// Init stats
-	StatsMemory = historydb.NewSeries(statsRetention, statsInterval)
-
-	// Start daemon
-	go Daemon()
-
-	logger.L.Debug("System daemon initialized")
+	lifecycleMu.Lock()
+	defer lifecycleMu.Unlock()
+	if cancelDaemon != nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancelDaemon = cancel
+	daemonDone = make(chan struct{})
+	go func(done chan struct{}) { defer close(done); daemon(ctx) }(daemonDone)
+	logger.L.Debug("System daemon initialised")
 }
+
+// Stop cancels sampling and waits for the worker to exit.
+func Stop() {
+	lifecycleMu.Lock()
+	defer lifecycleMu.Unlock()
+	if cancelDaemon == nil {
+		return
+	}
+	cancelDaemon()
+	<-daemonDone
+	cancelDaemon, daemonDone = nil, nil
+}
+
+// MemoryHistory returns memory samples in the requested time range.
+func MemoryHistory(from, to float64) [][2]any { return memoryHistory.ToSliceRange(from, to) }

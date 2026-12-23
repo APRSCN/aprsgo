@@ -1,43 +1,85 @@
+// Package cron runs the process-wide cache sweeper
 package cron
 
 import (
+	"sync"
 	"time"
 
-	"github.com/APRSCN/aprsgo/internal/infra/logger"
-	"github.com/APRSCN/aprsgo/internal/network/listener"
-	"github.com/APRSCN/aprsgo/internal/network/uplink"
+	"github.com/APRSCN/aprsgo/internal/dataplane"
+	"github.com/APRSCN/aprsgo/internal/infra/config"
 	"github.com/APRSCN/aprsgo/internal/pkg/historydb"
-	"github.com/go-co-op/gocron"
 )
 
-var C *gocron.Scheduler
+var (
+	lifecycleMu sync.Mutex
+	current     *sweeper
+)
 
-// Init inits global cron object
-func Init() {
-	C = gocron.NewScheduler(time.Local)
-
-	registerDefault()
-
-	C.StartAsync()
-
-	logger.L.Debug("cron initialized")
+type sweeper struct {
+	interval   chan time.Duration
+	stop, done chan struct{}
 }
 
-// registerDefault registers default cron tasks
-func registerDefault() {
-	// Periodically expire stale station positions used by range filters.
-	if _, err := C.Every(30).Minutes().Do(func() {
-		historydb.Positions.Cleanup()
-	}); err != nil {
-		logger.L.Error("failed to register position cleanup task")
+func expiryInterval() time.Duration {
+	if n := config.Get().Server.ExpiryInterval; n > 0 {
+		return time.Duration(n) * time.Second
 	}
+	return 5 * time.Minute
+}
 
-	// Periodically prune the long-lived duplicate checkers (shared submit
-	// endpoint store and the uplink store) so expired keys do not accumulate.
-	if _, err := C.Every(5).Minutes().Do(func() {
-		listener.SweepSubmitDedup()
-		uplink.SweepDupes()
-	}); err != nil {
-		logger.L.Error("failed to register dedup cleanup task")
+// Init starts one sweeper for positions, duplicates and IGate history.
+// An entry's own TTL still controls lookup visibility between sweeps
+func Init() {
+	lifecycleMu.Lock()
+	defer lifecycleMu.Unlock()
+	if current != nil {
+		return
+	}
+	current = start(expiryInterval(), func() {
+		historydb.Positions.Cleanup()
+		dataplane.Default.Sweep()
+	})
+}
+
+func start(interval time.Duration, sweep func()) *sweeper {
+	w := &sweeper{interval: make(chan time.Duration), stop: make(chan struct{}), done: make(chan struct{})}
+	go func() {
+		defer close(w.done)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-w.stop:
+				return
+			case next := <-w.interval:
+				if next != interval {
+					interval = next
+					ticker.Reset(interval)
+				}
+			case <-ticker.C:
+				sweep()
+			}
+		}
+	}()
+	return w
+}
+
+// Reload applies the current expiry interval without starting another worker
+func Reload() {
+	lifecycleMu.Lock()
+	defer lifecycleMu.Unlock()
+	if current != nil {
+		current.interval <- expiryInterval()
+	}
+}
+
+// Stop joins the sweeper, including any in-progress cache maintenance
+func Stop() {
+	lifecycleMu.Lock()
+	defer lifecycleMu.Unlock()
+	if current != nil {
+		close(current.stop)
+		<-current.done
+		current = nil
 	}
 }

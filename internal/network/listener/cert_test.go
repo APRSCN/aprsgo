@@ -11,6 +11,8 @@ import (
 	"net"
 	"testing"
 	"time"
+
+	"github.com/APRSCN/aprsgo/internal/security/trust"
 )
 
 // TestRootCall checks SSID stripping and case folding.
@@ -31,16 +33,23 @@ func TestRootCall(t *testing.T) {
 // when present, otherwise from the Common Name.
 func TestCallsignFromCert(t *testing.T) {
 	cnOnly := &x509.Certificate{Subject: pkix.Name{CommonName: "AB1CD"}}
-	if got := callsignFromCert(cnOnly); got != "AB1CD" {
+	if got := trust.CallsignOrCommonName(cnOnly); got != "AB1CD" {
 		t.Errorf("CN cert callsign = %q, want AB1CD", got)
 	}
 
 	withOID := &x509.Certificate{Subject: pkix.Name{
 		CommonName: "Ignore Me",
-		Names:      []pkix.AttributeTypeAndValue{{Type: callsignOID, Value: "XY2ZZ"}},
+		Names:      []pkix.AttributeTypeAndValue{{Type: []int{1, 3, 6, 1, 4, 1, 12348, 1, 1}, Value: "XY2ZZ"}},
 	}}
-	if got := callsignFromCert(withOID); got != "XY2ZZ" {
+	if got := trust.CallsignOrCommonName(withOID); got != "XY2ZZ" {
 		t.Errorf("OID cert callsign = %q, want XY2ZZ", got)
+	}
+	withOID.Subject.CommonName = "AA0AA"
+	for _, invalid := range []any{nil, "", "N0CALL--", "K1AA"} {
+		withOID.Subject.Names[0].Value = invalid
+		if got := trust.CallsignOrCommonName(withOID); got != "" {
+			t.Errorf("invalid TrustedQSL attribute fell back to %q", got)
+		}
 	}
 }
 

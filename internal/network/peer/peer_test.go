@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/APRSCN/aprsgo/internal/dataplane"
 	"github.com/APRSCN/aprsgo/internal/infra/config"
 	"github.com/APRSCN/aprsgo/internal/infra/logger"
-	"github.com/APRSCN/aprsgo/internal/network/uplink"
 	"github.com/APRSCN/aprsutils/parser"
 	"go.uber.org/zap"
 )
@@ -31,11 +31,11 @@ func testConfig() config.StaticConfig {
 	return c
 }
 
-// newManager builds a Manager bound to a free local port with one fake UDP
+// newManager builds a groupManager bound to a free local port with one fake UDP
 // peer.
-func newManager(t *testing.T, peerAddr *net.UDPAddr) *Manager {
+func newManager(t *testing.T, peerAddr *net.UDPAddr) *groupManager {
 	t.Helper()
-	m := &Manager{bindHost: "127.0.0.1", bindPort: 0, stop: make(chan struct{})}
+	m := &groupManager{bindHost: "127.0.0.1", bindPort: 0, stop: make(chan struct{})}
 	m.peers = []*remotePeer{{name: "fake", id: "SRV1", udpAddr: peerAddr}}
 	if err := m.start(); err != nil {
 		t.Fatalf("start peer manager: %v", err)
@@ -48,8 +48,8 @@ func newManager(t *testing.T, peerAddr *net.UDPAddr) *Manager {
 func TestPeerInboundInjectsToStream(t *testing.T) {
 	logger.L = zap.NewNop()
 	config.Set(testConfig())
-	uplink.Stream = uplink.NewDataStream(10)
-	ch, unsub := uplink.Stream.Subscribe()
+	dataplane.Default = dataplane.NewBus(10)
+	ch, unsub := dataplane.Default.Subscribe()
 	defer unsub()
 
 	// Fake remote peer socket (its address is what the manager recognises).
@@ -72,8 +72,8 @@ func TestPeerInboundInjectsToStream(t *testing.T) {
 
 	select {
 	case data := <-ch:
-		if !strings.HasPrefix(data.Writer, WriterPrefix) {
-			t.Errorf("writer = %q, want peer:* prefix", data.Writer)
+		if data.Origin.Kind != dataplane.Peer {
+			t.Errorf("writer = %q, want peer:* prefix", data.Origin.Name)
 		}
 		// qAR packet passes through unchanged (no server append for qAR).
 		if data.Data.From != "SRC" {
@@ -89,7 +89,7 @@ func TestPeerInboundInjectsToStream(t *testing.T) {
 func TestPeerOutboundRelay(t *testing.T) {
 	logger.L = zap.NewNop()
 	config.Set(testConfig())
-	uplink.Stream = uplink.NewDataStream(10)
+	dataplane.Default = dataplane.NewBus(10)
 
 	// Fake remote peer to receive relayed packets.
 	fake, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 0})
@@ -103,7 +103,7 @@ func TestPeerOutboundRelay(t *testing.T) {
 	defer m.shutdown()
 
 	// A client-sourced packet should be relayed to the peer.
-	uplink.Stream.Write(parsePkt(t, "SRC>DST,qAR,IGATE:from client"), "N5CAL-1")
+	dataplane.Default.Publish(parsePkt(t, "SRC>DST,qAR,IGATE:from client"), dataplane.Origin{Kind: dataplane.Downstream, Name: "N5CAL-1"})
 
 	buf := make([]byte, 1024)
 	_ = fake.SetReadDeadline(time.Now().Add(2 * time.Second))
@@ -111,13 +111,13 @@ func TestPeerOutboundRelay(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected relayed packet, got error: %v", err)
 	}
-	got := strings.TrimSpace(string(buf[:n]))
-	if !strings.Contains(got, "from client") {
-		t.Errorf("relayed packet = %q, want it to contain 'from client'", got)
+	got := string(buf[:n])
+	if got != "SRC>DST,qAR,IGATE:from client" {
+		t.Errorf("relayed UDP payload = %q, want exact packet without CRLF", got)
 	}
 
 	// An uplink-sourced packet must NOT be relayed to the peer.
-	uplink.Stream.Write(parsePkt(t, "UP>DST,qAR,IGATE:from upstream"), "uplink")
+	dataplane.Default.Publish(parsePkt(t, "UP>DST,qAR,IGATE:from upstream"), dataplane.Origin{Kind: dataplane.Upstream})
 	_ = fake.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
 	if n, _, err := fake.ReadFromUDP(buf); err == nil {
 		t.Errorf("uplink-sourced packet should not reach peer, but got: %q", string(buf[:n]))
@@ -130,8 +130,8 @@ func TestPeerOutboundRelay(t *testing.T) {
 func TestPeerTCPRelayAndInject(t *testing.T) {
 	logger.L = zap.NewNop()
 	config.Set(testConfig())
-	uplink.Stream = uplink.NewDataStream(10)
-	ch, unsub := uplink.Stream.Subscribe()
+	dataplane.Default = dataplane.NewBus(10)
+	ch, unsub := dataplane.Default.Subscribe()
 	defer unsub()
 
 	// A fake remote TCP peer the manager will dial.
@@ -151,9 +151,9 @@ func TestPeerTCPRelayAndInject(t *testing.T) {
 		accepted <- c
 	}()
 
-	// Manager configured with one TCP peer pointing at the fake server. Its own
+	// groupManager configured with one TCP peer pointing at the fake server. Its own
 	// inbound listener binds to an ephemeral port to avoid clashing.
-	m := &Manager{bindHost: "127.0.0.1", bindPort: 0, stop: make(chan struct{})}
+	m := &groupManager{bindHost: "127.0.0.1", bindPort: 0, stop: make(chan struct{})}
 	m.peers = []*remotePeer{{
 		name: "fake", id: "SRV1", tcp: true,
 		tcpAddr: net.JoinHostPort("127.0.0.1", portStr),
@@ -173,8 +173,24 @@ func TestPeerTCPRelayAndInject(t *testing.T) {
 	}
 	defer peerConn.Close()
 
+	// Accept may complete before the dialler has registered its socket
+	p := m.peers[0]
+	until := time.Now().Add(3 * time.Second)
+	for {
+		p.connsMu.Lock()
+		ready := len(p.conns) > 0
+		p.connsMu.Unlock()
+		if ready {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal("peer did not register the connection")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
 	// Outbound: a client-sourced packet should be relayed over the TCP link.
-	uplink.Stream.Write(parsePkt(t, "SRC>DST,qAR,IGATE:from client"), "N5CAL-1")
+	dataplane.Default.Publish(parsePkt(t, "SRC>DST,qAR,IGATE:from client"), dataplane.Origin{Kind: dataplane.Downstream, Name: "N5CAL-1"})
 	_ = peerConn.SetReadDeadline(time.Now().Add(3 * time.Second))
 	line, err := bufio.NewReader(peerConn).ReadString('\n')
 	if err != nil {
@@ -194,7 +210,7 @@ func TestPeerTCPRelayAndInject(t *testing.T) {
 	for {
 		select {
 		case data := <-ch:
-			if !strings.HasPrefix(data.Writer, WriterPrefix) {
+			if data.Origin.Kind != dataplane.Peer {
 				continue // skip the client-sourced packet we injected earlier
 			}
 			if data.Data.From != "PSRC" {

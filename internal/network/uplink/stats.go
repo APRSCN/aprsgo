@@ -4,30 +4,21 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/APRSCN/aprsgo/internal/model"
-	"github.com/APRSCN/aprsgo/internal/pkg/historydb"
+	"github.com/APRSCN/aprsgo/internal/metrics"
 )
 
 const (
 	statsRetention = 72 * time.Hour
 	// statsInterval is the sampling period of the history series.
 	statsInterval = 1 * time.Minute
-	// staleWindow is the longest window still worth averaging. A longer one
-	// means the sampler was not running for part of it (a SIGHUP reload, a
-	// suspended process, a stalled scheduler), so the average would be spread
-	// over time nobody measured: record a gap instead.
+	// Longer sampling delays produce a gap instead of a stretched average.
 	staleWindow = 2 * statsInterval
 )
 
-// Stats holds the uplink's cumulative counters and per-second rates. It uses
-// the shared atomic Counters type so the receive/send handlers, the rate
-// updater and the status HTTP handler can touch it concurrently without a data
-// race.
-var Stats = new(model.Counters)
+// counters aggregates traffic across all uplink groups for this process.
+var counters = new(metrics.Counters)
 
-// lastRX holds the time the most recent packet was received from the uplink.
-// It is read by the status handler and written by the receive handler, so it
-// is published through an atomic pointer to avoid a data race.
+// lastRX is shared by uplink receive handlers and status readers.
 var lastRX atomic.Pointer[time.Time]
 
 // SetLast records the time of the most recent packet received from the uplink.
@@ -42,9 +33,8 @@ func LastTime() time.Time {
 	return time.Time{}
 }
 
-// rate refreshes the published per-second rate fields. It ticks once a second
-// so the cumulative totals behind Snapshot stay fresh; the rates themselves
-// are only recomputed when an averaging window closes (see model.RateWindow).
+// rate samples process and group counters once per second; Counters controls
+// when an average is published, including its initial warmup window.
 func rate() {
 	defer mgrWG.Done()
 	stop := currentStop() // capture locally; Reload re-arms the package var
@@ -56,15 +46,20 @@ func rate() {
 		case <-stop:
 			return
 		case <-ticker.C:
-			Stats.UpdateRates()
+			counters.UpdateRates()
+			groupsMu.RLock()
+			for _, g := range groups {
+				g.counters.UpdateRates()
+			}
+			groupsMu.RUnlock()
 		}
 	}
 }
 
-var StatsPacketRX *historydb.Series
-var StatsPacketTX *historydb.Series
-var StatsBytesRX *historydb.Series
-var StatsBytesTX *historydb.Series
+var packetRXHistory = metrics.NewSeries(statsRetention, statsInterval)
+var packetTXHistory = metrics.NewSeries(statsRetention, statsInterval)
+var bytesRXHistory = metrics.NewSeries(statsRetention, statsInterval)
+var bytesTXHistory = metrics.NewSeries(statsRetention, statsInterval)
 
 // windowRate returns the average per-second rate over a window given the
 // cumulative totals at both ends. ok is false when the counter went backwards
@@ -76,10 +71,8 @@ func windowRate(cur, prev uint64, elapsed float64) (value float64, ok bool) {
 	return float64(cur-prev) / elapsed, true
 }
 
-// recordRate appends one sample to s: the window's average rate, or a gap when
-// the window is unusable. A gap keeps "we could not measure" distinct from a
-// measured zero — an uplink that is down is not an uplink that is idle.
-func recordRate(s *historydb.Series, cur, prev uint64, elapsed float64, usable bool) {
+// recordRate records an average or a gap for an unusable window.
+func recordRate(s *metrics.Series, cur, prev uint64, elapsed float64, usable bool) {
 	value, ok := windowRate(cur, prev, elapsed)
 	if !usable || !ok {
 		s.RecordGap()
@@ -88,22 +81,15 @@ func recordRate(s *historydb.Series, cur, prev uint64, elapsed float64, usable b
 	s.Record(value)
 }
 
-// Sampling bookkeeping for stats(): the totals and wall clock at the previous
-// sample. These are package-level so a SIGHUP reload — which stops and
-// restarts the goroutine — continues the same measurement window instead of
-// silently dropping the minute the reload happened in. The counters themselves
-// survive a reload, so a window that spans one is still a real measurement.
-// Stop waits for the old goroutine before a new one starts, so only one
-// goroutine ever touches them.
+// Sampling state survives reload alongside the process counters. Stop joins
+// stats before another worker starts, so only one worker owns these fields.
 var (
-	statsLast   model.Statistics
+	statsLast   metrics.Statistics
 	statsLastAt time.Time
 )
 
-// stats is the daemon to record stats data. It samples once a statsInterval,
-// and each sample is the average per-second rate over that whole window
-// (cumulative-counter delta divided by the window length), not the
-// instantaneous rate at the tick — the same figure the status page publishes.
+// stats records deltas over its own sampling windows. These can differ from
+// the windows used by Counters.UpdateRates and the live status page.
 func stats() {
 	defer mgrWG.Done()
 	stop := currentStop() // capture locally; Reload re-arms the package var
@@ -113,7 +99,7 @@ func stats() {
 	// First start only: open the window here. A restart keeps the window it
 	// inherited.
 	if statsLastAt.IsZero() {
-		statsLast = Stats.Snapshot()
+		statsLast = counters.Snapshot()
 		statsLastAt = time.Now()
 	}
 
@@ -122,26 +108,39 @@ func stats() {
 		case <-stop:
 			return
 		case <-ticker.C:
-			// Get time now
 			now := time.Now()
 
-			snap := Stats.Snapshot()
+			snap := counters.Snapshot()
 			elapsed := now.Sub(statsLastAt)
 
-			// The window is only usable if an uplink was actually connected
-			// and the sampler kept up with its own interval.
-			uc := GetClient()
-			usable := uc != nil && uc.Up() && elapsed <= staleWindow
+			// Connectivity is checked at the sampling instant, not throughout
+			// the window. Partial outages can still appear as a measured value.
+			usable := AnyUp() && elapsed <= staleWindow
 
-			// Record packet and byte rates, rx and tx
 			secs := elapsed.Seconds()
-			recordRate(StatsPacketRX, snap.ReceivedPackets, statsLast.ReceivedPackets, secs, usable)
-			recordRate(StatsBytesRX, snap.ReceivedBytes, statsLast.ReceivedBytes, secs, usable)
-			recordRate(StatsPacketTX, snap.SentPackets, statsLast.SentPackets, secs, usable)
-			recordRate(StatsBytesTX, snap.SentBytes, statsLast.SentBytes, secs, usable)
+			recordRate(packetRXHistory, snap.ReceivedPackets, statsLast.ReceivedPackets, secs, usable)
+			recordRate(bytesRXHistory, snap.ReceivedBytes, statsLast.ReceivedBytes, secs, usable)
+			recordRate(packetTXHistory, snap.SentPackets, statsLast.SentPackets, secs, usable)
+			recordRate(bytesTXHistory, snap.SentBytes, statsLast.SentBytes, secs, usable)
 
 			statsLast = snap
 			statsLastAt = now
 		}
+	}
+}
+
+// StatsSnapshot returns aggregate uplink counters for this process.
+func StatsSnapshot() metrics.Statistics { return counters.Snapshot() }
+
+// HistorySnapshot groups historical packet and byte rates by direction.
+type HistorySnapshot struct {
+	PacketRX, PacketTX, BytesRX, BytesTX [][2]any
+}
+
+// History returns uplink samples for the supplied time range.
+func History(from, to float64) HistorySnapshot {
+	return HistorySnapshot{
+		PacketRX: packetRXHistory.ToSliceRange(from, to), PacketTX: packetTXHistory.ToSliceRange(from, to),
+		BytesRX: bytesRXHistory.ToSliceRange(from, to), BytesTX: bytesTXHistory.ToSliceRange(from, to),
 	}
 }

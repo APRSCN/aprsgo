@@ -1,0 +1,31 @@
+[Unit]
+Description=APRSGo regional APRS-IS server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=aprsgo
+Group=aprsgo
+StateDirectory=aprsgo
+StateDirectoryMode=0750
+RuntimeDirectory=aprsgo
+RuntimeDirectoryMode=0750
+WorkingDirectory=/var/lib/aprsgo
+ExecStartPre=/opt/aprsgo/current/aprsgo -y -tier2 -c /etc/aprsgo/server.conf -o stderr
+ExecStart=/opt/aprsgo/current/aprsgo -tier2 -c /etc/aprsgo/server.conf -p /run/aprsgo/server.pid -o stderr
+ExecReload=/opt/aprsgo/current/aprsgo -y -tier2 -c /etc/aprsgo/server.conf -o stderr
+ExecReload=/bin/kill -USR1 $MAINPID
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=45s
+LimitNOFILE=4096
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

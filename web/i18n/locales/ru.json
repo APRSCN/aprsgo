@@ -3,19 +3,16 @@
   "header.uplinkOnline": "Аплинк онлайн",
   "header.noUplink": "Нет аплинка",
   "header.peers": "{n} пир(ов)",
-
   "card.serverId": "ID сервера",
   "card.uptime": "Время работы",
   "card.onlineClients": "Клиенты онлайн",
   "card.cpu": "CPU",
-
   "totals.packetsRx": "Пакеты аплинка RX",
   "totals.packetsTx": "Пакеты аплинка TX",
   "totals.bytesRx": "Байты аплинка RX",
   "totals.bytesTx": "Байты аплинка TX",
   "totals.dupes": "Дубликаты отброшены",
   "totals.positionCache": "Кэш позиций",
-
   "server.title": "Сервер",
   "server.version": "Версия",
   "server.admin": "Администратор",
@@ -23,7 +20,6 @@
   "server.osArch": "ОС / архитектура",
   "server.cpuModel": "Модель CPU",
   "server.time": "Время",
-
   "memory.title": "Память",
   "memory.systemTotal": "Всего в системе",
   "memory.systemUsed": "Использовано системой",
@@ -36,9 +32,8 @@
   "memory.mallocs": "Выделения",
   "memory.frees": "Освобождения",
   "memory.gcPause": "Суммарная пауза GC",
-
   "uplink.title": "Аплинк",
-  "uplink.subtitle": "родительский сервер (односторонне; этот сервер дочерний)",
+  "uplink.subtitle": "Аплинк",
   "uplink.serverId": "ID сервера",
   "uplink.software": "ПО",
   "uplink.configuredHost": "Настроенный адрес",
@@ -50,20 +45,17 @@
   "uplink.rxDupErr": "RX дублик. / ошиб.",
   "uplink.bytesRate": "Байты RX/TX /с",
   "uplink.none": "Аплинк не подключен",
-
   "peers.title": "Пиры ядра",
   "peers.subtitle": "симметричная связь сервер-сервер (двусторонняя)",
   "peers.name": "Имя",
   "peers.serverId": "ID сервера",
   "peers.address": "Адрес",
-
   "stats.title": "Статистика",
   "stats.uplinkPacketRX": "Пакеты аплинка RX",
   "stats.uplinkPacketTX": "Пакеты аплинка TX",
   "stats.uplinkBytesRX": "Байты аплинка RX",
   "stats.uplinkBytesTX": "Байты аплинка TX",
   "stats.memory": "Память процесса (MB)",
-
   "listeners.title": "Слушатели",
   "listeners.name": "Имя",
   "listeners.mode": "Режим",
@@ -74,7 +66,6 @@
   "listeners.pktsTxRx": "Пакеты Tx/Rx",
   "listeners.bytesTxRx": "Байты Tx/Rx",
   "listeners.txRxRate": "Tx/Rx /с",
-
   "clients.title": "Клиенты ({n})",
   "clients.port": "Порт",
   "clients.username": "Имя пользователя",
@@ -94,7 +85,22 @@
   "clients.outQ": "Исх. очередь",
   "clients.msgRcpts": "Получ. сообщ.",
   "clients.filter": "Фильтр",
-
   "footer.text": "Работает на APRSGo · статус обновляется каждые 3 с · графики каждые 60 с",
-  "lang.label": "Язык"
+  "lang.label": "Язык",
+  "links.group": "Group",
+  "links.queue": "Pending / capacity",
+  "links.loss": "Discarded packets",
+  "links.lastError": "Last observed error",
+  "links.lastRxTx": "Last RX / TX",
+  "links.busLoss": "Distribution queues: {dropped} rejected, {abandoned} discarded on stop",
+  "links.state.waiting": "Waiting",
+  "links.state.connecting": "Connecting",
+  "links.state.up": "Connected",
+  "links.state.connected": "Connected",
+  "links.state.disconnected": "Disconnected",
+  "links.state.backoff": "Retrying",
+  "links.state.stopped": "Stopped",
+  "links.state.congested": "Congested",
+  "links.state.connectionless": "Connectionless; liveness unknown",
+  "links.status": "State"
 }

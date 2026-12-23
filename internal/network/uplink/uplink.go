@@ -1,14 +1,20 @@
 package uplink
 
 import (
+	"context"
+	"fmt"
+	"net"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/APRSCN/aprsgo/internal/dataplane"
 	"github.com/APRSCN/aprsgo/internal/infra/config"
 	"github.com/APRSCN/aprsgo/internal/infra/logger"
 	"github.com/APRSCN/aprsgo/internal/meta"
-	"github.com/APRSCN/aprsgo/internal/pkg/historydb"
-	"github.com/APRSCN/aprsgo/internal/wait"
+	"github.com/APRSCN/aprsgo/internal/upgrade"
+	"github.com/APRSCN/aprsutils"
 	"github.com/APRSCN/aprsutils/client"
 	"go.uber.org/zap"
 )
@@ -26,10 +32,13 @@ var (
 // it is replaced (re-armed) by Init/Reload and read by the goroutines and Stop,
 // so every access goes through stopMu.
 var (
-	stopMu   sync.Mutex
-	stopCh   chan struct{}
-	stopOnce sync.Once
-	mgrWG    sync.WaitGroup
+	stopMu         sync.Mutex
+	stopCh         <-chan struct{}
+	managerContext context.Context
+	managerCancel  context.CancelFunc
+	lifecycleMu    sync.Mutex
+	installed      *feedPlan
+	mgrWG          sync.WaitGroup
 )
 
 // currentStop returns the active stop channel under the lock. Goroutines call
@@ -41,24 +50,25 @@ func currentStop() <-chan struct{} {
 	return stopCh
 }
 
-// armStop installs a fresh stop channel and resets the one-shot closer, under
-// the lock. Called by Init and Reload before launching new goroutines.
+func currentContext() context.Context {
+	stopMu.Lock()
+	defer stopMu.Unlock()
+	return managerContext
+}
+
 func armStop() {
 	stopMu.Lock()
 	defer stopMu.Unlock()
-	stopOnce = sync.Once{}
-	stopCh = make(chan struct{})
+	managerContext, managerCancel = context.WithCancel(context.Background())
+	stopCh = managerContext.Done()
 }
 
-// closeStop closes the active stop channel exactly once, under the lock.
 func closeStop() {
 	stopMu.Lock()
 	defer stopMu.Unlock()
-	stopOnce.Do(func() {
-		if stopCh != nil {
-			close(stopCh)
-		}
-	})
+	if managerCancel != nil {
+		managerCancel()
+	}
 }
 
 // reconnect backoff bounds.
@@ -77,28 +87,20 @@ const (
 
 // uplinkTarget is one configured uplink endpoint within a group.
 type uplinkTarget struct {
-	mode     string
-	protocol string
-	host     string
-	port     int
+	mode      string
+	protocol  string
+	host      string
+	port      int
+	cfg       *config.StaticConfig
+	transport []client.Option
+	is2       bool
+	secure    bool
+	inherited *inheritedFeed
 }
 
-// GetClient returns one active uplink client (any group), or nil if none is
-// connected. Retained for the single-link status view.
-func GetClient() *client.Client {
-	clientMu.RLock()
-	defer clientMu.RUnlock()
-	for _, c := range active {
-		if c != nil {
-			return c
-		}
-	}
-	return nil
-}
-
-// Clients returns a snapshot of all currently-active uplink clients keyed by
+// activeClients returns a snapshot of all currently-active uplink clients keyed by
 // group name.
-func Clients() map[string]*client.Client {
+func activeClients() map[string]*client.Client {
 	clientMu.RLock()
 	defer clientMu.RUnlock()
 	out := make(map[string]*client.Client, len(active))
@@ -123,111 +125,164 @@ func setClient(group string, c *client.Client) {
 
 // groupedUplinks partitions the configured uplinks by group name (empty group
 // name maps to the "default" group), preserving order within each group.
-func groupedUplinks() map[string][]uplinkTarget {
+func groupedUplinks(cfg config.StaticConfig) (map[string][]uplinkTarget, error) {
 	groups := make(map[string][]uplinkTarget)
-	for _, up := range config.Get().Server.Uplinks {
-		g := up.Group
-		if g == "" {
-			g = "default"
+	for i, up := range cfg.Server.Uplinks {
+		transport, err := prepareTransport(up, cfg)
+		if err != nil {
+			return nil, fmt.Errorf("uplink %q: %w", up.Name, err)
+		}
+		g := up.GroupName()
+		if up.Mode == "multiro" {
+			g = fmt.Sprintf("multiro/%d/%s", i+1, up.Name)
+			up.Mode = "ro"
 		}
 		groups[g] = append(groups[g], uplinkTarget{
 			mode: up.Mode, protocol: up.Protocol, host: up.Host, port: up.Port,
+			cfg: &cfg, transport: transport, is2: up.IS2, secure: up.TLS,
 		})
 	}
-	return groups
+	return groups, nil
 }
 
-// Init inits uplink daemon
-func Init() {
-	// Init Stream
-	Stream = NewDataStream(100)
+// Init starts configured uplink groups and the shared traffic samplers.
+func Init() error {
+	return StartWithFeed(nil)
+}
 
-	// Init dupRecords
-	dupRecords = historydb.NewDupeChecker(time.Second)
+// CheckConfig verifies transport material without contacting an upstream.
+func CheckConfig(cfg config.StaticConfig) error {
+	_, err := groupedUplinks(cfg)
+	return err
+}
 
-	// Init stats
-	StatsPacketRX = historydb.NewSeries(statsRetention, statsInterval)
-	StatsPacketTX = historydb.NewSeries(statsRetention, statsInterval)
-	StatsBytesRX = historydb.NewSeries(statsRetention, statsInterval)
-	StatsBytesTX = historydb.NewSeries(statsRetention, statsInterval)
+// Keep the settings that determine the connection separate from mutable
+// client admission limits, monitoring intervals and downstream policies.
+type feedPlan struct {
+	identity, passcode, ipv4, ipv6 string
+	buffer, timeout, workers       int
+	directiveMode, tier2           bool
+	links                          []config.UplinkConfig
+}
+
+func plan(c config.StaticConfig) *feedPlan {
+	s := &c.Server
+	return &feedPlan{identity: s.ID, passcode: s.Passcode, ipv4: s.UplinkBindV4, ipv6: s.UplinkBindV6,
+		buffer: s.BuffSize, timeout: s.UpstreamTimeout, workers: s.WorkerThreads, directiveMode: c.DirectiveMode, tier2: c.Tier2, links: slices.Clone(s.Uplinks)}
+}
+
+func (p *feedPlan) reusable(next *feedPlan) bool {
+	if p == nil || len(p.links) == 0 || !slices.Equal(p.links, next.links) {
+		return false
+	}
+	for _, u := range p.links {
+		// Reloading the same TLS paths may rotate credentials or revoke a
+		// certificate. Always rebuild these links after fresh validation.
+		if u.TLS {
+			return false
+		}
+	}
+	return p.identity == next.identity && p.passcode == next.passcode && p.ipv4 == next.ipv4 && p.ipv6 == next.ipv6 &&
+		p.buffer == next.buffer && p.timeout == next.timeout && p.workers == next.workers && p.directiveMode == next.directiveMode && p.tier2 == next.tier2
+}
+
+// PrepareReload loads trust stores and certificates before replacing any link.
+// Unrelated changes preserve an existing non-TLS feed and its retry state.
+func PrepareReload(cfg config.StaticConfig) (commit, rollback func(), err error) {
+	targets, err := groupedUplinks(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	return func() { activate(cfg, targets, nil) }, func() {}, nil
+}
+
+func activate(cfg config.StaticConfig, targets map[string][]uplinkTarget, feed *upgrade.Feed) {
+	next := plan(cfg)
+	lifecycleMu.Lock()
+	defer lifecycleMu.Unlock()
+	if installed.reusable(next) {
+		return
+	}
+	// Duplicate the descriptor and allocate a relay queue only when there
+	// will be a new manager to own them
+	if feed != nil {
+		if err := inheritFeed(cfg, targets, feed); err != nil {
+			logger.L.Warn("Cannot adopt regional feed, reconnecting", zap.Error(err))
+		}
+	}
+	stopLocked()
+	installed = next
 
 	armStop()
-	startManagers()
+	startManagers(targets)
 
 	// Start stats
 	mgrWG.Add(2)
 	go rate()
 	go stats()
 
-	logger.L.Debug("Uplink daemon initialized")
+	logger.L.Debug("Uplink daemon initialised")
 }
 
-// startManagers launches one manager goroutine per configured uplink group. If
-// no uplinks are configured a single idle manager runs so the daemon still
-// honours stop/reload cleanly.
-func startManagers() {
-	groups := groupedUplinks()
-	if len(groups) == 0 {
+// startManagers launches one owner per group. Each owner has one live session.
+func startManagers(prepared map[string][]uplinkTarget) {
+	ctx := currentContext()
+	groupsMu.Lock()
+	groups = make(map[string]*groupStatus)
+	groupsMu.Unlock()
+	for name, targets := range prepared {
 		mgrWG.Add(1)
-		go manageGroup("default", nil)
+		go manageGroup(ctx, name, targets)
+	}
+}
+
+func manageGroup(ctx context.Context, group string, targets []uplinkTarget) {
+	defer mgrWG.Done()
+	g := registerGroup(group)
+	defer g.setState("stopped", nil)
+	defer logger.L.Info("Uplink thread has terminated.", zap.String("group", group))
+	first := 0
+	for i := range targets {
+		if targets[i].inherited != nil {
+			// A backup may be the active route at the instant of exec
+			first = i
+			defer func() {
+				if f := targets[i].inherited; f != nil {
+					f.close()
+				}
+			}()
+			break
+		}
+	}
+	if err := upgrade.WaitActive(ctx); err != nil {
 		return
 	}
-	for name, targets := range groups {
-		mgrWG.Add(1)
-		go manageGroup(name, targets)
+	if len(targets) == 0 {
+		<-ctx.Done()
+		return
 	}
-}
-
-// manageGroup runs the connection lifecycle for one uplink group: it rotates
-// through the group's targets, connecting to the first that answers, pumping
-// the distribution stream to it, and reconnecting with exponential backoff when
-// the link drops. At most one link in the group is active at a time.
-func manageGroup(group string, targets []uplinkTarget) {
-	defer mgrWG.Done()
-
-	stop := currentStop() // capture locally; Reload re-arms the package var
+	logger.L.Debug(fmt.Sprintf("Uplink: %d uplinks configured, 0 are connected, need to pick new", len(targets)), zap.String("group", group))
 	backoff := minBackoff
-
-	for {
-		select {
-		case <-stop:
+	for index := first; ctx.Err() == nil; index = (index + 1) % len(targets) {
+		up := targets[index]
+		targets[index].inherited = nil
+		connected := tryUplink(ctx, g, up)
+		if ctx.Err() != nil {
 			return
-		default:
 		}
-
-		if len(targets) == 0 {
-			// Nothing configured for this group; idle until stopped.
-			if !wait.SleepOrStop(stop, maxBackoff) {
-				return
-			}
-			continue
+		if connected {
+			backoff = minBackoff
 		}
-
-		connected := false
-		for _, up := range targets {
+		if index == len(targets)-1 {
+			g.setState("backoff", nil)
+			timer := time.NewTimer(backoff)
 			select {
-			case <-stop:
+			case <-ctx.Done():
+				timer.Stop()
 				return
-			default:
+			case <-timer.C:
 			}
-
-			if tryUplink(group, up) {
-				connected = true
-				backoff = minBackoff // reset backoff after a good session
-				break
-			}
-		}
-
-		if !connected {
-			logger.L.Warn("All uplinks in group unavailable, backing off",
-				zap.String("group", group), zap.Duration("backoff", backoff))
-			if !wait.SleepOrStop(stop, backoff) {
-				return
-			}
-			backoff *= 2
-			if backoff > maxBackoff {
-				backoff = maxBackoff
-			}
+			backoff = min(backoff*2, maxBackoff)
 		}
 	}
 }
@@ -235,86 +290,219 @@ func manageGroup(group string, targets []uplinkTarget) {
 // tryUplink connects to a single uplink and, on success, blocks until the link
 // drops. It returns true if a connection was established (regardless of how it
 // later ended), false if the initial connect failed.
-func tryUplink(group string, up uplinkTarget) bool {
-	opts := []client.Option{
-		client.WithBufSize(config.Get().Server.BuffSize * 1024),
-		client.WithLogger(&ZapLogger{logger: logger.L}),
-		client.WithSoftwareAndVersion(
-			meta.ENName, meta.Codename+"/"+meta.Version,
-		),
-		client.WithHandler(recvHandler),
-		// Reconnection contract: the manager owns reconnection, so the
-		// client's internal retry is disabled (WithRetryTimes(0)). With retry
-		// disabled the client does not reconnect itself; instead, when the
-		// link drops it releases c.Wait() (see client.Wait / signalDone). The
-		// manager blocks on Wait() below and, once it returns, loops to dial a
-		// fresh connection. This keeps a single source of truth for the link
-		// lifecycle and avoids two competing reconnect loops.
-		client.WithRetryTimes(0),
-		// Detect a dead but idle upstream via TCP keepalive.
-		client.WithKeepAlive(uplinkKeepAliveIdle, uplinkKeepAliveInterval, uplinkKeepAliveCount),
+func tryUplink(ctx context.Context, g *groupStatus, up uplinkTarget) bool {
+	group := g.name
+	saved := up.inherited
+	up.inherited = nil
+	var lastRX time.Time
+	if saved != nil {
+		defer saved.close()
+		lastRX = saved.LastRX
 	}
-	// Apply the configured upstream idle timeout, if any.
-	if t := config.Get().Server.UpstreamTimeout; t > 0 {
-		opts = append(opts, client.WithReadTimeout(time.Duration(t)*time.Second))
+	g.mu.Lock()
+	g.target, g.state, g.lastRX = up, "connecting", lastRX
+	g.mu.Unlock()
+	if (up.protocol != "tcp" && up.protocol != "sctp") || (up.mode != "full" && up.mode != "fullfeed" && up.mode != "ro") {
+		logger.L.Error("Unsupported uplink mode or transport", zap.String("group", group), zap.String("mode", up.mode), zap.String("protocol", up.protocol))
+		return false
 	}
-	// Bind a local source address if configured.
-	if v4, v6 := config.Get().Server.UplinkBindV4, config.Get().Server.UplinkBindV6; v4 != "" || v6 != "" {
-		opts = append(opts, client.WithLocalAddr(v4, v6))
+	c, binary := up.clientFor(g)
+	defer c.Close()
+	var err error
+	if saved == nil {
+		err = c.ConnectContext(ctx)
+	} else {
+		if binary != nil {
+			binary.seq = saved.Sequence
+		}
+		err = c.AdoptStream(ctx, saved.Stream)
 	}
-
-	c := client.NewClient(
-		config.Get().Server.ID,
-		config.Get().Server.Passcode,
-		client.Mode(up.mode), client.Protocol(up.protocol),
-		up.host, up.port,
-		opts...,
-	)
-
-	if err := c.Connect(); err != nil {
+	if err != nil {
+		g.setState("disconnected", err)
 		logger.L.Debug("Uplink connect failed", zap.String("group", group),
 			zap.String("host", up.host), zap.Int("port", up.port), zap.Error(err))
 		return false
 	}
-
-	setClient(group, c)
-	logger.L.Info("Uplink connected", zap.String("group", group),
-		zap.String("host", up.host), zap.Int("port", up.port), zap.String("mode", up.mode))
-
-	// Pump the distribution stream to this uplink for the duration of the link.
-	ch, closeFn := Stream.Subscribe()
-	go sendHandler(c, ch)
-
-	// Wait until the client is closed (by remote drop or shutdown).
-	c.Wait()
-
-	closeFn()
-	setClient(group, nil)
-	logger.L.Info("Uplink disconnected", zap.String("group", group),
-		zap.String("host", up.host), zap.Int("port", up.port))
+	up.runConnected(g, c, binary, saved)
 	return true
 }
 
-// Reload restarts the uplink managers after a configuration change (e.g.
-// SIGHUP), so new uplink targets take effect.
-func Reload() {
-	Stop()
+// A single group owner runs until the socket and relay workers have stopped
+func (up uplinkTarget) runConnected(g *groupStatus, c *client.Client, binary *binaryUplink, saved *inheritedFeed) {
+	group := g.name
+	unregister := registerUpstream(c)
+	defer unregister()
 
-	// Re-arm and start fresh managers plus the stats goroutines (all of which
-	// exited when the stop channel was closed by Stop). All are tracked by
-	// mgrWG so Stop waits for them before the next Reload re-arms.
-	armStop()
-	startManagers()
-	mgrWG.Add(2)
-	go rate()
-	go stats()
-	logger.L.Info("Uplink reloaded")
+	// Reserve the relay subscription before advertising an active, writable
+	// route. A readiness probe observing "up" can now submit immediately.
+	var sub *dataplane.Subscription
+	if saved != nil {
+		sub = saved.queue
+	} else if c.Mode() != client.ReadOnly {
+		sub = subscribeFeed(group)
+	}
+	g.mu.Lock()
+	g.client, g.state, g.binary, g.lastError, g.queue = c, "up", binary, "", sub
+	g.unavailableSince = time.Time{}
+	g.mu.Unlock()
+
+	var pumpDone, watchDone chan struct{}
+	if sub != nil {
+		pumpDone, watchDone = make(chan struct{}), make(chan struct{})
+		go func() { defer close(pumpDone); sendHandler(c, sub.Items(), g) }()
+		go func() { defer close(watchDone); g.watchQueue(c, sub) }()
+	}
+	setClient(group, c)
+	if binary != nil {
+		if err := binary.Ping(); err != nil {
+			c.Close()
+		}
+	}
+	message := "Uplink logged in to server "
+	if saved != nil {
+		message = "Resumed established uplink to server "
+	}
+	logger.L.Info(message+c.ServerID(), zap.String("group", group),
+		zap.String("host", up.host), zap.Int("port", up.port), zap.String("mode", up.mode))
+	c.Wait()
+	if sub != nil {
+		sub.Stop()
+		<-pumpDone
+		<-watchDone
+		q := sub.Stats()
+		g.mu.Lock()
+		g.queueDropped += q.Dropped
+		g.queueAbandoned += q.Abandoned
+		g.queue = nil
+		g.mu.Unlock()
+	}
+	g.mu.Lock()
+	g.client, g.state, g.binary = nil, "disconnected", nil
+	g.unavailableSince = time.Now()
+	if (sub == nil || sub.Err() == nil) && c.LastError() != nil {
+		g.lastError = c.LastError().Error()
+	}
+	g.mu.Unlock()
+	setClient(group, nil)
+	logger.L.Info("Uplink disconnected", zap.String("group", group),
+		zap.String("host", up.host), zap.Int("port", up.port))
+}
+
+// Install both the server name and its Q trace address for the lifetime
+// of the link. Every successful registration has one matching removal.
+func registerUpstream(c *client.Client) func() {
+	session := dataplane.ClientOrigin(c.ServerID())
+	dataplane.Logins.Add(session.Session, c.ServerID())
+	host, _, _ := net.SplitHostPort(c.RemoteAddr())
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return func() { dataplane.Logins.Remove(session.Session) }
+	}
+	if v4 := ip.To4(); v4 != nil {
+		ip = v4
+	}
+	address := dataplane.ClientOrigin("")
+	dataplane.Logins.Add(address.Session, fmt.Sprintf("%X", []byte(ip)))
+	return func() {
+		dataplane.Logins.Remove(address.Session)
+		dataplane.Logins.Remove(session.Session)
+	}
+}
+
+func (up uplinkTarget) clientFor(g *groupStatus) (*client.Client, *binaryUplink) {
+	cfg := up.cfg
+	if cfg == nil {
+		fallback := config.Get()
+		cfg = &fallback
+	}
+	var c *client.Client
+	opts := []client.Option{
+		client.WithServerIDCheck(func(_ net.Conn, id string) error {
+			if cfg.Tier2 && !aprsutils.ValidateLoginCallsign(id) {
+				return fmt.Errorf("%w: invalid regional hub ID", client.ErrLogin)
+			}
+			if strings.EqualFold(id, cfg.Server.ID) {
+				return fmt.Errorf("%w: upstream uses our server ID", client.ErrLogin)
+			}
+			return nil
+		}),
+		client.WithTrafficHandler(func(sent, received int) {
+			counters.AddSentBytes(uint64(sent))
+			counters.AddReceivedBytes(uint64(received))
+			g.counters.AddSentBytes(uint64(sent))
+			g.counters.AddReceivedBytes(uint64(received))
+		}),
+		client.WithBufSize(cfg.Server.BuffSize * 1024),
+		client.WithLogger(&ZapLogger{logger: logger.L}),
+		client.WithSoftwareAndVersion(
+			meta.ENName, meta.Codename+"/"+meta.Version,
+		),
+		client.WithHandler(func(packet string) {
+			remoteIP, _, _ := net.SplitHostPort(c.RemoteAddr())
+			recvGroupPacket(g, packet, c.ServerID(), remoteIP)
+		}),
+		// Group manager owns reconnection; the library owns one session.
+		client.WithRetryTimes(0),
+		client.WithRequireVerified(true),
+		client.WithWriteTimeout(5 * time.Second),
+		client.WithInvalidPacketHandler(func(error) {
+			counters.AddReceivedErrors(1)
+			g.counters.AddReceivedErrors(1)
+		}),
+		// Detect a dead but idle upstream via TCP keepalive.
+		client.WithKeepAlive(uplinkKeepAliveIdle, uplinkKeepAliveInterval, uplinkKeepAliveCount),
+	}
+	// Apply the configured upstream idle timeout, if any.
+	if t := cfg.Server.UpstreamTimeout; t > 0 {
+		opts = append(opts, client.WithReadTimeout(time.Duration(t)*time.Second))
+	}
+	// Bind a local source address if configured.
+	if v4, v6 := cfg.Server.UplinkBindV4, cfg.Server.UplinkBindV6; v4 != "" || v6 != "" {
+		opts = append(opts, client.WithLocalAddr(v4, v6))
+	}
+
+	opts = append(opts, up.transport...)
+	var binary *binaryUplink
+	if up.is2 {
+		binary = &binaryUplink{group: g, call: cfg.Server.ID, pass: cfg.Server.Passcode}
+		opts = append(opts, client.WithStreamFraming(binary))
+	}
+	mode := client.Fullfeed
+	if up.mode == "ro" {
+		mode = client.ReadOnly
+	}
+	c = client.NewClient(
+		cfg.Server.ID,
+		cfg.Server.Passcode,
+		mode, client.TCP,
+		up.host, up.port,
+		opts...,
+	)
+
+	if binary != nil {
+		binary.c = c
+	}
+	return c, binary
+}
+
+// Reload applies the current uplink settings, retaining unchanged plain feeds.
+func Reload() {
+	if err := Init(); err != nil {
+		logger.L.Error("Uplink reload failed", zap.Error(err))
+	}
 }
 
 // Stop terminates the uplink managers and closes every active client.
 func Stop() {
+	lifecycleMu.Lock()
+	defer lifecycleMu.Unlock()
+	stopLocked()
+}
+
+func stopLocked() {
+	installed = nil
 	closeStop()
-	for _, c := range Clients() {
+	for _, c := range activeClients() {
 		c.Close()
 	}
 	mgrWG.Wait()

@@ -9,12 +9,17 @@ WEB_DIR := web
 WEB_DIST := $(WEB_DIR)/dist
 BIN := aprsgo
 DIST_DIR := release
+APRSUTILS_DIR ?= -
+LINUX_ARCH ?= $(shell go env GOARCH)
 GOPE_VERSION ?= v1.0.0
 GOPE_BASE_URL ?= https://source.gh.ink/gope
 GOPE_CACHE_DIR ?= .tools
 
-# Version stamp embedded into release archive names.
-VERSION ?= $(shell git describe --tags --always 2>/dev/null || echo dev)
+# Use the same build identity in filenames and in the running server.
+ifndef VERSION
+VERSION := $(shell bash scripts/build.sh --version)
+endif
+export VERSION
 
 # Target platforms for cross-compilation (GOOS/GOARCH pairs).
 PLATFORMS := \
@@ -44,9 +49,13 @@ PLATFORMS := \
 	windows/amd64 \
 	windows/arm64
 
-.PHONY: all web web-install web-clean build build-fast run test test-race vet fmt tidy clean release release-clean
+.PHONY: all platforms package-linux web web-install web-clean build build-fast run test test-race vet fmt tidy clean release release-clean
 
 all: build
+
+## platforms: print the supported GOOS/GOARCH pairs, one per line
+platforms:
+	@printf '%s\n' $(PLATFORMS)
 
 ## web-install: install frontend dependencies (pnpm)
 web-install:
@@ -64,12 +73,12 @@ web: web-install web-clean
 ## build: regenerate the UI from scratch, then build the Go binary.
 ## This guarantees the embedded web bundle matches the current sources.
 build: web
-	go build -o $(BIN) .
+	bash scripts/build.sh -o "$(BIN)"
 
 ## build-fast: build without regenerating the UI (uses existing web/dist).
 ## Use during Go-only iteration; run `make web` first at least once.
 build-fast: $(WEB_DIST)
-	go build -o $(BIN) .
+	bash scripts/build.sh -o "$(BIN)"
 
 # Ensure a bundle exists before any Go build/test/vet (does NOT force a rebuild).
 $(WEB_DIST):
@@ -103,15 +112,23 @@ tidy:
 clean: web-clean
 	rm -f $(BIN)
 
+## package-linux: package a native service binary using the pinned or local library.
+## Use a distinct VERSION for each build. Existing archives are preserved.
+package-linux: $(WEB_DIST)
+	@mkdir -p "$(DIST_DIR)"
+	bash scripts/package-linux.sh "$(APRSUTILS_DIR)" "$(LINUX_ARCH)" "$(DIST_DIR)/$(BIN)-$(VERSION)-linux-$(LINUX_ARCH).tar.gz"
+
 ## release-clean: remove release artifacts
 release-clean:
 	rm -rf $(DIST_DIR)
 
 ## release: cross-compile the web-embedded binary for all target platforms.
 ## Regenerates the UI from scratch first; each platform binary embeds the same
-## fresh bundle. Output: release/aprsgo-<version>-<os>-<arch>[.exe] archives.
+## fresh bundle. Include the notices below when distributing a binary.
 release: web release-clean
 	@mkdir -p $(DIST_DIR)
+	@cp LICENSE "$(DIST_DIR)/LICENSE"
+	@cp internal/is2/aprsis2/LICENSE "$(DIST_DIR)/LICENSE.aprsis2"
 	@set -e; \
 host_system=$$(uname -s | tr '[:upper:]' '[:lower:]'); \
 host_arch=$$(uname -m); \
@@ -134,10 +151,10 @@ for platform in $(PLATFORMS); do \
 	out="$(DIST_DIR)/$$name$$ext"; \
 	echo "==> building $$out"; \
 	if [ "$$os" = "windows" ]; then \
-		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags "-s -w" -o "$$out" .; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch bash scripts/build.sh --release -trimpath -o "$$out"; \
 	else \
 		raw_out="$$out.raw"; \
-		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags "-s -w" -o "$$raw_out" .; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch bash scripts/build.sh --release -trimpath -o "$$raw_out"; \
 		echo "==> packing $$out"; \
 		"$$gope_bin" -i "$$raw_out" -o "$$out" -s "$$os" -a "$$arch" -r replace -q; \
 		rm -f "$$raw_out"; \

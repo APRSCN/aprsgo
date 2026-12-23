@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/APRSCN/aprsgo/internal/dataplane"
 	"github.com/APRSCN/aprsgo/internal/infra/config"
-	"github.com/APRSCN/aprsgo/internal/network/uplink"
 )
 
 func TestParseLoginLine(t *testing.T) {
@@ -17,7 +17,7 @@ func TestParseLoginLine(t *testing.T) {
 	}{
 		{"user TEST pass 29939 vers sw 1.0", "TEST", 29939, true},
 		{"user N0CALL pass 12345", "N0CALL", 12345, true},
-		{"user TEST vers sw 1.0", "TEST", 0, true}, // no pass -> 0
+		{"user TEST vers sw 1.0", "TEST", -1, true}, // absent pass is unverified
 		{"hello world", "", 0, false},
 		{"user", "", 0, false},
 		{"user TE/ST pass 1", "", 0, false}, // invalid callsign
@@ -64,8 +64,8 @@ func TestParseSubmitEnvelope(t *testing.T) {
 // and the packet reaches the distribution stream.
 func TestSubmitEnvelopeInjectsUDP(t *testing.T) {
 	config.Set(testConfig())
-	uplink.Stream = uplink.NewDataStream(10)
-	ch, unsub := uplink.Stream.Subscribe()
+	dataplane.Default = dataplane.NewBus(10)
+	ch, unsub := dataplane.Default.Subscribe()
 	defer unsub()
 
 	payload := "user TEST pass 29939 vers sw 1.0\r\nTEST>APRS,TCPIP*:>udp content\r\n"
@@ -97,8 +97,8 @@ func TestSubmitEnvelopeInjectsUDP(t *testing.T) {
 // TestSubmitEnvelopeInjectsHTTP verifies an HTTP submit produces a qAC construct.
 func TestSubmitEnvelopeInjectsHTTP(t *testing.T) {
 	config.Set(testConfig())
-	uplink.Stream = uplink.NewDataStream(10)
-	ch, unsub := uplink.Stream.Subscribe()
+	dataplane.Default = dataplane.NewBus(10)
+	ch, unsub := dataplane.Default.Subscribe()
 	defer unsub()
 
 	payload := "user TEST pass 29939 vers sw 1.0\r\nTEST>APRS,TCPIP*:>http content\r\n"
@@ -128,7 +128,7 @@ func TestSubmitEnvelopeInjectsHTTP(t *testing.T) {
 
 func TestSubmitEnvelopeRejectsBadPasscode(t *testing.T) {
 	config.Set(testConfig())
-	uplink.Stream = uplink.NewDataStream(10)
+	dataplane.Default = dataplane.NewBus(10)
 
 	_, err := SubmitEnvelope("user TEST pass 1 vers sw 1.0\r\nTEST>APRS:>x\r\n", SubmitUDP)
 	if err == nil {

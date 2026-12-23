@@ -34,6 +34,18 @@ func TestLoginAllowed(t *testing.T) {
 	}
 }
 
+func TestRegionalLoginExcludesAddressIdentifiers(t *testing.T) {
+	p := Policy{rules: config.AdmissionPolicy{Tier2: true}}
+	for _, id := range []string{"C0A80101", "deadbeef", "12345678"} {
+		if p.LoginAllowed(id) {
+			t.Errorf("admitted reserved address %s", id)
+		}
+	}
+	if !p.LoginAllowed("C0A8G101") || !(Policy{}).LoginAllowed("DEADBEEF") {
+		t.Fatal("unexpected login exclusion")
+	}
+}
+
 func TestSourceAllowed(t *testing.T) {
 	setSecurityConfig(nil, []string{"BAD-*"}, false, false, "")
 	defer config.Set(config.StaticConfig{})
@@ -42,6 +54,10 @@ func TestSourceAllowed(t *testing.T) {
 		"N0CALL":   false, // built-in
 		"NOCALL-1": false, // built-in root match (SSID stripped)
 		"SERVER":   false, // built-in
+		"N0CALLX":  false, // reserved prefix also matches longer identifiers
+		"nocall9":  false,
+		"SERVER1":  false,
+		"XN0CALL":  true,  // only a leading match is reserved
 		"BAD-7":    false, // configured glob
 		"GOODCALL": true,
 		"":         false, // empty

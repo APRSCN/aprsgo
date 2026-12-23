@@ -2,34 +2,27 @@ package handler
 
 import (
 	"io/fs"
-	"strconv"
-	"strings"
 	"time"
 
-	"github.com/APRSCN/aprsgo/internal/infra/config"
+	"github.com/APRSCN/aprsgo/internal/handler/api"
 	"github.com/APRSCN/aprsgo/internal/infra/logger"
 	"github.com/APRSCN/aprsgo/internal/middleware"
-	"github.com/APRSCN/aprsgo/internal/model"
-	"github.com/APRSCN/aprsgo/internal/upgrade"
 	"github.com/go-playground/validator/v10"
 	fiberzap "github.com/gofiber/contrib/v3/zap"
 	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/compress"
 	recoverer "github.com/gofiber/fiber/v3/middleware/recover"
 	"github.com/gofiber/fiber/v3/middleware/requestid"
 	"github.com/gofiber/fiber/v3/middleware/static"
 	"github.com/gofiber/utils/v2"
 	"go.gh.ink/json"
-	"go.gh.ink/toolbox/fiber/v3/ip"
-	"go.gh.ink/toolbox/xfmt"
-	"go.uber.org/zap"
 )
 
-// structValidator struct implementation
 type structValidator struct {
 	validate *validator.Validate
 }
 
-// Validate method implementation
+// Validate applies the configured struct rules and returns all field errors.
 func (v *structValidator) Validate(out any) error {
 	return v.validate.Struct(out)
 }
@@ -37,12 +30,23 @@ func (v *structValidator) Validate(out any) error {
 // fiberAPP builds the GoFiber application. webFS is the embedded Nuxt SSG
 // bundle; it may be nil in tests, in which case no static UI is served.
 func fiberAPP(webFS fs.FS) *fiber.App {
+	return application(webFS, combinedPort, &httpLimit{})
+}
+
+func application(webFS fs.FS, role httpRole, limit *httpLimit) *fiber.App {
+	return applicationForRole(webFS, func() httpRole { return role }, limit)
+}
+
+// Query the role on each request, including requests on an HTTP connection
+// established before a configuration reload
+func applicationForRole(webFS fs.FS, role func() httpRole, limit *httpLimit) *fiber.App {
 	app := fiber.New(fiber.Config{
-		JSONEncoder:     json.Marshal,
-		JSONDecoder:     json.Unmarshal,
-		ProxyHeader:     fiber.HeaderXForwardedFor,
+		JSONEncoder: json.Marshal,
+		JSONDecoder: json.Unmarshal,
+		ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second,
+		BodyLimit:       2 * maxSubmitBody,
 		StructValidator: &structValidator{validate: validator.New()},
-		ErrorHandler:    model.RespInternalServerError,
+		ErrorHandler:    api.RespInternalServerError,
 	})
 
 	// Use recoverer
@@ -58,25 +62,35 @@ func fiberAPP(webFS fs.FS) *fiber.App {
 	// Use global logger
 	app.Use(fiberzap.New(fiberzap.Config{
 		Logger:   logger.L,
-		SkipURIs: []string{"/api/ping", "/api/status", "/api/stats", "/api/clients"},
-		Fields:   []string{"ip", "ips", "latency", "status", "method", "url", "requestId", "ua"},
-		FieldsFunc: func(c fiber.Ctx) []zap.Field {
-			return []zap.Field{
-				zap.String("client", ip.GetIP(c)),
-			}
-		},
+		SkipURIs: []string{"/api/ping", "/api/status", "/api/stats", "/api/clients", "/healthz", "/readyz", "/status.json", "/counterdata"},
+		Fields:   []string{"ip", "latency", "status", "method", "path", "requestId"},
 	}))
 
 	// Use customer header middleware
 	app.Use(middleware.CustomHeader)
 
+	registerSubmit(app, role)
+	app.Use(func(c fiber.Ctx) error {
+		if role()&statusPort == 0 {
+			return api.RespNotFound(c)
+		}
+		return c.Next()
+	})
+	// Large monitoring documents grow with the number of connected stations
+	app.Use(compress.New(compress.Config{Level: compress.LevelBestSpeed, Next: func(c fiber.Ctx) bool {
+		switch c.Path() {
+		case "/status.json", "/counterdata", "/api/status", "/api/clients", "/api/stats":
+			return c.Method() != fiber.MethodGet
+		}
+		return true
+	}}))
 	registerAPI(app)
-	registerSubmit(app)
+	registerMonitoring(app, limit, webFS)
 	registerStatic(app, webFS)
 
 	// Not found router handler
 	app.Use(func(c fiber.Ctx) error {
-		return model.RespNotFound(c)
+		return api.RespNotFound(c)
 	})
 
 	return app
@@ -84,10 +98,10 @@ func fiberAPP(webFS fs.FS) *fiber.App {
 
 // registerAPI wires the JSON API under /api.
 func registerAPI(app *fiber.App) {
-	api := app.Group("/api")
+	apiRoutes := app.Group("/api")
 
-	api.All("/ping", func(c fiber.Ctx) error {
-		return model.RespSuccess(c, struct {
+	apiRoutes.All("/ping", func(c fiber.Ctx) error {
+		return api.RespSuccess(c, struct {
 			Msg   string  `json:"msg"`
 			Stamp float64 `json:"stamp"`
 		}{
@@ -95,16 +109,22 @@ func registerAPI(app *fiber.App) {
 			Stamp: float64(time.Now().UnixNano()) / 1e9,
 		})
 	})
-	api.Get("/status", Status)
-	api.Get("/clients", Clients)
-	api.Get("/stats", Stats)
+	apiRoutes.Get("/status", Status)
+	apiRoutes.Get("/clients", Clients)
+	apiRoutes.Get("/stats", Stats)
 }
 
 // registerSubmit wires the HTTP packet submit endpoints.
 // Clients historically POST to "/"; we also expose "/api/submit".
-func registerSubmit(app *fiber.App) {
-	app.Post("/", Submit)
-	app.Post("/api/submit", Submit)
+func registerSubmit(app *fiber.App, role func() httpRole) {
+	upload := func(c fiber.Ctx) error {
+		if role()&uploadPort == 0 {
+			return api.RespNotFound(c)
+		}
+		return Submit(c)
+	}
+	app.Post("/", upload)
+	app.Post("/api/submit", upload)
 }
 
 // registerStatic serves the embedded Nuxt SSG bundle. The SPA fallback returns
@@ -118,46 +138,4 @@ func registerStatic(app *fiber.App, webFS fs.FS) {
 		Browse:     false,
 		IndexNames: []string{"index.html"},
 	}))
-}
-
-// Run starts the HTTP server in a goroutine. webFS is the embedded web bundle.
-func Run(webFS fs.FS) *fiber.App {
-	app := fiberAPP(webFS)
-
-	addr := strings.Join([]string{
-		config.Get().Server.Status.Host, strconv.Itoa(config.Get().Server.Status.Port),
-	}, ":")
-
-	// Build the HTTP listener through the upgrade helper so the status port is
-	// also handed off across a live upgrade (and adopted from a parent process
-	// after one), then serve on it.
-	ln, err := upgrade.ListenTCP(addr)
-	if err != nil {
-		logger.L.Fatal("Failed to bind HTTP listener", zap.Error(err))
-		return app
-	}
-
-	go func() {
-		if err = app.Listener(ln, fiber.ListenConfig{
-			DisableStartupMessage: true,
-		}); err != nil {
-			logger.L.Error("Failed to start HTTP server", zap.Error(err))
-		}
-	}()
-
-	if config.Debug() {
-		host := config.Get().Server.Status.Host
-		if host == "" {
-			host = "[::]"
-		}
-		visit := host
-		if host == "[::]" || host == "0.0.0.0" {
-			visit = "localhost"
-		}
-
-		logger.L.Info(xfmt.Sprintf("Server is running on %s:%d", host, config.Get().Server.Status.Port))
-		logger.L.Debug(xfmt.Sprintf("Visit by %s:%d", visit, config.Get().Server.Status.Port))
-	}
-
-	return app
 }

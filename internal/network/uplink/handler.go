@@ -1,69 +1,178 @@
 package uplink
 
 import (
-	"strings"
+	"errors"
+	"net/netip"
 	"time"
 
-	"github.com/APRSCN/aprsgo/internal/pkg/historydb"
+	"github.com/APRSCN/aprsgo/internal/dataplane"
+	"github.com/APRSCN/aprsgo/internal/is2"
+	pb "github.com/APRSCN/aprsgo/internal/is2/aprsis2"
+	"github.com/APRSCN/aprsgo/internal/metrics"
 	"github.com/APRSCN/aprsutils/client"
-	"github.com/APRSCN/aprsutils/parser"
+	"github.com/APRSCN/aprsutils/qConstruct"
 )
 
-var dupRecords *historydb.DupeChecker
-
-// SweepDupes prunes expired entries from the uplink duplicate checker. It is
-// intended to be called periodically (e.g. from cron) and is a no-op before
-// the uplink daemon has been initialised.
-func SweepDupes() {
-	if dupRecords != nil {
-		dupRecords.Cleanup()
-	}
+// recvHandler is the packet handler of uplink
+func recvHandler(packet, serverID, remoteIP string) {
+	recvGroupPacket(nil, packet, serverID, remoteIP)
 }
 
-// recvHandler is the packet handler of uplink
-func recvHandler(packet string) {
-	now := time.Now()
+func recvGroupPacket(g *groupStatus, packet, serverID, remoteIP string) {
+	receivePacket(g, packet, serverID, remoteIP, nil)
+}
 
-	Stats.AddReceivedPackets(1)
-	Stats.AddReceivedBytes(uint64(len(packet) + len("\r\n")))
+func receivePacket(g *groupStatus, packet, serverID, remoteIP string, metadata *pb.ISPacket) {
+	update := func(f func(*metrics.Counters)) {
+		f(counters)
+		if g != nil {
+			f(&g.counters)
+		}
+	}
+	update(func(s *metrics.Counters) { s.AddReceivedPackets(1) })
+	var secure bool
+	if g != nil {
+		g.mu.Lock()
+		g.lastRX = time.Now()
+		secure = g.target.secure
+		g.mu.Unlock()
+	}
 
-	if dupRecords.Seen(packet) {
-		Stats.AddReceivedDups(1)
+	parsed, err := dataplane.Prepare(packet, qConstruct.QConfig{
+		ClientLogin: serverID, RemoteIP: remoteIP, IsVerified: true, ConnectionType: qConstruct.ConnectionOutboundServer,
+	})
+	if err != nil {
+		if errors.Is(err, dataplane.ErrQDrop) {
+			update(func(s *metrics.Counters) { s.AddReceivedQDrop(1) })
+		} else {
+			update(func(s *metrics.Counters) { s.AddReceivedErrors(1) })
+		}
 		return
 	}
 
-	parsed, _ := parser.Parse(packet, parser.WithDisableToCallsignValidate())
-	if parsed.To == "" {
-		Stats.AddReceivedErrors(1)
+	addr, _ := netip.ParseAddr(remoteIP)
+	rx := is2.Reception{Address: addr, Packet: metadata, Verified: pb.VerificationStatus_WEAK}
+	if g != nil {
+		rx.ClockWarning = g.warnings.For(serverID)
+		if secure {
+			rx.Verified = pb.VerificationStatus_STRONG
+		}
+	}
+	unique, err := dataplane.Default.PublishReceived(parsed, dataplane.Origin{Kind: dataplane.Upstream, Name: serverID}, rx)
+	if err != nil {
+		update(func(s *metrics.Counters) { s.AddReceivedErrors(1) })
 		return
 	}
-
-	Stream.Write(parsed, WriterUplink)
-	SetLast(now)
+	if !unique {
+		update(func(s *metrics.Counters) { s.AddReceivedDups(1) })
+		return
+	}
+	SetLast(time.Now())
 }
 
 // sendHandler relays the distribution stream to one uplink client for the
 // lifetime of that link.
-func sendHandler(c *client.Client, dataCh <-chan StreamData) {
-	for data := range dataCh {
-		// Never relay uplink- or peer-sourced traffic back upstream
-		// (no upstream<->peer cross-feed; no echo to the uplink itself).
-		if data.Writer == WriterUplink || isPeerWriter(data.Writer) {
+func sendHandler(c *client.Client, dataCh <-chan *dataplane.Item, g *groupStatus) {
+	defer c.Close()
+	g.mu.Lock()
+	binary := g.binary
+	sctp := g.target.protocol == "sctp"
+	g.mu.Unlock()
+	if binary != nil {
+		sendBinary(binary, dataCh, g)
+		return
+	}
+	for first := range dataCh {
+		if first.Barrier != nil {
+			first.Barrier()
 			continue
 		}
-		if c == nil {
+		if !first.RelayToServer() {
 			continue
 		}
-		if err := c.SendPacket(data.Data.Raw); err != nil {
-			continue
+		var barrier func()
+		var batch [48]string
+		batch[0] = first.Data.Raw
+		count, size := 1, len(first.Data.Raw)+2
+		// Coalesce complete lines. SCTP charges memory per message, even for
+		// a single short packet. A short deadline also flushes sparse feeds.
+		var flush <-chan time.Time
+		if sctp {
+			flush = time.After(2 * time.Millisecond)
 		}
-		// Count packet tx
-		Stats.AddSentPackets(1)
-		Stats.AddSentBytes(uint64(len(data.Data.Raw) + len("\r\n")))
+	collect:
+		for count < len(batch) && size < 3584 {
+			if !sctp && len(dataCh) == 0 {
+				break
+			}
+			select {
+			case <-flush:
+				break collect
+			case data, ok := <-dataCh:
+				if !ok {
+					break collect
+				}
+				if data.Barrier != nil {
+					barrier = data.Barrier
+					break collect
+				}
+				if data.RelayToServer() {
+					batch[count] = data.Data.Raw
+					count++
+					size += len(data.Data.Raw) + 2
+				}
+			}
+		}
+		n := uint64(count)
+		if err := c.SendPackets(batch[:count]); err != nil {
+			counters.AddSendErrors(1)
+			counters.AddDroppedPackets(n)
+			g.counters.AddSendErrors(1)
+			g.counters.AddDroppedPackets(n)
+			g.setState("disconnected", err)
+			return
+		}
+		counters.AddSentPackets(n)
+		g.counters.AddSentPackets(n)
+		if barrier != nil {
+			barrier()
+		}
 	}
 }
 
-// isPeerWriter reports whether a stream writer tag denotes a core-peer source.
-func isPeerWriter(writer string) bool {
-	return strings.HasPrefix(writer, WriterPeerPrefix)
+func sendBinary(link *binaryUplink, ch <-chan *dataplane.Item, g *groupStatus) {
+	var batch is2.Batch
+	send := func(m *pb.IS2Message) error {
+		n := uint64(len(m.IsPacket))
+		if err := link.send(m); err != nil {
+			counters.AddSendErrors(1)
+			counters.AddDroppedPackets(n)
+			g.counters.AddSendErrors(1)
+			g.counters.AddDroppedPackets(n)
+			g.setState("disconnected", err)
+			return err
+		}
+		counters.AddSentPackets(n)
+		g.counters.AddSentPackets(n)
+		return nil
+	}
+	for item := range ch {
+		if item.Barrier != nil {
+			if err := batch.Flush(send); err != nil {
+				return
+			}
+			item.Barrier()
+			continue
+		}
+		if item.RelayToServer() {
+			if err := batch.Add(item.Packet, send); err != nil {
+				return
+			}
+		}
+		if len(ch) == 0 {
+			if err := batch.Flush(send); err != nil {
+				return
+			}
+		}
+	}
 }

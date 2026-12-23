@@ -1,164 +1,213 @@
 package config
 
 import (
+	"errors"
+	"fmt"
 	"log"
+	"maps"
 	"os"
 	"os/signal"
+	"slices"
 	"sync"
 	"sync/atomic"
-	"syscall"
-
-	"github.com/spf13/viper"
 )
 
+var source Source
 var config StaticConfig
 var configRWMutex sync.RWMutex
-
-// debug holds the debug-mode flag. It is written while loading the
-// configuration (including on SIGHUP reload) and read concurrently by other
-// subsystems, so it is atomic. Read it via Debug().
 var debug atomic.Bool
+var reloadMu sync.Mutex
 
-var signalStopChan chan struct{}
-
-// Debug reports whether debug mode is enabled (presence of config_debug.yaml).
+// Debug reports whether the active configuration came from config_debug.yaml.
 func Debug() bool { return debug.Load() }
 
-// reloadHooks are invoked (in registration order) after the configuration is
-// successfully re-read on SIGHUP, so subsystems can apply the new settings.
+// PrepareHook reserves resources for a candidate. On success it returns two
+// non-nil actions: commit cannot fail, rollback releases the reservations.
+// Neither action may start another configuration reload.
+type PrepareHook func(StaticConfig) (commit, rollback func(), err error)
+
 var (
-	reloadHooks   []func()
-	reloadHooksMu sync.Mutex
+	reloadHooksMu  sync.Mutex
+	prepareHooks   []PrepareHook
+	reloadHooks    []func()
+	signalMu       sync.Mutex
+	signalStopChan chan struct{}
+	signalDone     chan struct{}
 )
 
-// RegisterReloadHook registers a callback to run after each successful SIGHUP
-// reload. Hooks must be safe to call from the signal-handling goroutine.
+// RegisterPrepareHook registers a resource owner for transactional reloads.
+func RegisterPrepareHook(fn PrepareHook) {
+	reloadHooksMu.Lock()
+	defer reloadHooksMu.Unlock()
+	prepareHooks = append(prepareHooks, fn)
+}
+
+// RegisterReloadHook registers a notification after configuration publication.
+// Resource acquisition that can fail belongs in a PrepareHook.
 func RegisterReloadHook(fn func()) {
 	reloadHooksMu.Lock()
+	defer reloadHooksMu.Unlock()
 	reloadHooks = append(reloadHooks, fn)
-	reloadHooksMu.Unlock()
 }
 
-// runReloadHooks invokes all registered reload hooks.
-func runReloadHooks() {
+// apply prepares every participant before publishing any configuration. The
+// reload mutex also prevents two preparations from reserving the same sockets.
+func apply(candidate StaticConfig, isDebug bool) error {
+	reloadMu.Lock()
+	defer reloadMu.Unlock()
+	return applyLocked(candidate, isDebug)
+}
+
+func applyLocked(candidate StaticConfig, isDebug bool) error {
 	reloadHooksMu.Lock()
-	hooks := make([]func(), len(reloadHooks))
-	copy(hooks, reloadHooks)
+	prepares := slices.Clone(prepareHooks)
+	notifications := slices.Clone(reloadHooks)
 	reloadHooksMu.Unlock()
-	for _, fn := range hooks {
-		fn()
-	}
-}
-
-// load is constructor of static config
-func load() (*viper.Viper, error) {
-	// Init static config
-	cfg := viper.New()
-
-	// Set config type
-	cfg.SetConfigType("yaml")
-
-	// Set config path
-	cfg.AddConfigPath("./")
-
-	// Set config file
-	cfg.SetConfigName("config")
-
-	// Read the config file
-	if err := cfg.ReadInConfig(); err != nil {
-		return nil, err
-	}
-
-	// Is debug mode?
-	if _, err := os.Stat("config_debug.yaml"); err == nil {
-		// Init config file
-		cfg.SetConfigName("config_debug")
-
-		// Read the debug config file
-		if err = cfg.ReadInConfig(); err != nil {
-			return nil, err
+	var commits, rollbacks []func()
+	for _, prepare := range prepares {
+		commit, rollback, err := prepare(clone(candidate))
+		if err != nil {
+			for i := len(rollbacks) - 1; i >= 0; i-- {
+				rollbacks[i]()
+			}
+			return err
 		}
-
-		// Set debug status only after the debug config has been read
-		// successfully, so a failed read does not leave the flag set.
-		debug.Store(true)
+		commits, rollbacks = append(commits, commit), append(rollbacks, rollback)
 	}
-
-	// Unmarshal config
-	if err := cfg.Unmarshal(&config); err != nil {
-		return nil, err
+	Set(candidate)
+	debug.Store(isDebug)
+	for _, commit := range commits {
+		commit()
 	}
-
-	return cfg, nil
+	for _, notify := range notifications {
+		notify()
+	}
+	return nil
 }
 
-// reload static config
-func reload() {
-	configRWMutex.Lock()
-	_, err := load()
-	configRWMutex.Unlock()
+// ErrRestartRequired reports a valid change that cannot be applied to live sessions
+var ErrRestartRequired = errors.New("process restart required")
 
+// Reload loads a fresh candidate. Parse or preparation errors keep the current
+// configuration and services active.
+func Reload() error {
+	reloadMu.Lock()
+	defer reloadMu.Unlock()
+	candidate, isDebug, err := source.Read()
 	if err != nil {
-		log.Println("reload static config failed:", err)
+		return err
+	}
+	previous := Get()
+	if candidate.Log != previous.Log || candidate.Server.RunDir != previous.Server.RunDir || candidate.Server.FileLimit != previous.Server.FileLimit {
+		return fmt.Errorf("%w: run directory, file limit or log output changed", ErrRestartRequired)
+	}
+	if (previous.DirectiveMode || previous.Tier2) && candidate.Server.ID != previous.Server.ID {
+		return fmt.Errorf("%w: server ID changed", ErrRestartRequired)
+	}
+	return applyLocked(candidate, isDebug)
+}
+
+// Init loads the selected source and retains its overrides for future reloads.
+func Init(src Source) error {
+	reloadMu.Lock()
+	defer reloadMu.Unlock()
+	candidate, isDebug, err := src.Read()
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+	source = src
+	Set(candidate)
+	debug.Store(isDebug)
+	return nil
+}
+
+// Watch starts reload signal handling. Optional observers receive the result
+// after the reload lock has been released and must return before stop.
+func Watch(observers ...func(error)) {
+	signalMu.Lock()
+	defer signalMu.Unlock()
+	if signalStopChan != nil {
 		return
 	}
-
-	// Apply the new configuration to subsystems (listeners, uplinks, peers).
-	// Run outside the config lock so hooks may call Get().
-	runReloadHooks()
-}
-
-// Init static config
-func Init() {
-	configRWMutex.Lock()
-	defer configRWMutex.Unlock()
-
-	if _, err := load(); err != nil {
-		log.Fatal("load static config failed:", err)
-	}
-
-	// Prepare a channel to receive signals
 	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, syscall.SIGHUP)
-
-	// Create stop channel
-	signalStopChan = make(chan struct{})
-
-	// Start a goroutine to listen for signals
+	signal.Notify(sigChan, reloadSignals...)
+	stop, done := make(chan struct{}), make(chan struct{})
+	signalStopChan, signalDone = stop, done
 	go func() {
+		defer close(done)
+		defer signal.Stop(sigChan)
 		for {
 			select {
-			case sig := <-sigChan:
-				if sig == syscall.SIGHUP {
-					reload()
+			case <-sigChan:
+				err := Reload()
+				for _, observer := range observers {
+					observer(err)
 				}
-			case <-signalStopChan:
-				signal.Stop(sigChan)
+				if err != nil && len(observers) == 0 {
+					log.Println("reload config failed:", err)
+				}
+			case <-stop:
 				return
 			}
 		}
 	}()
 }
 
-// Cleanup stops the signal listening goroutine
+// Cleanup joins signal handling and releases the hooks of the stopped
+// runtime. A later start must not reload its predecessor's HTTP server
 func Cleanup() {
+	signalMu.Lock()
+	defer signalMu.Unlock()
 	if signalStopChan != nil {
 		close(signalStopChan)
+		<-signalDone
+		signalStopChan, signalDone = nil, nil
+		reloadMu.Lock()
+		reloadHooksMu.Lock()
+		prepareHooks, reloadHooks = nil, nil
+		reloadHooksMu.Unlock()
+		reloadMu.Unlock()
 	}
 }
 
-// Get returns static config
+// Get returns an independent snapshot, including all nested slices.
 func Get() StaticConfig {
 	configRWMutex.RLock()
 	defer configRWMutex.RUnlock()
-
-	return config
+	return clone(config)
 }
 
-// Set replaces the in-memory static config. It is primarily intended for tests
-// and programmatic configuration; normal startup loads from file via Init.
+// Set installs a programmatic configuration without executing reload hooks.
+// File-backed startup and reconfiguration use Init and Reload.
 func Set(c StaticConfig) {
 	configRWMutex.Lock()
 	defer configRWMutex.Unlock()
-	config = c
+	config = clone(c)
+}
+
+func clone(c StaticConfig) StaticConfig {
+	c.Server.PeerKeys = maps.Clone(c.Server.PeerKeys)
+	c.Server.HTTPStatus = slices.Clone(c.Server.HTTPStatus)
+	c.Server.HTTPUpload = slices.Clone(c.Server.HTTPUpload)
+	c.Server.DisallowIGateCall = slices.Clone(c.Server.DisallowIGateCall)
+	c.Server.DisallowLoginCall = slices.Clone(c.Server.DisallowLoginCall)
+	c.Server.DisallowSourceCall = slices.Clone(c.Server.DisallowSourceCall)
+	c.Server.Listeners = slices.Clone(c.Server.Listeners)
+	for i := range c.Server.Listeners {
+		c.Server.Listeners[i].ACL = slices.Clone(c.Server.Listeners[i].ACL)
+	}
+	c.Server.Uplinks = slices.Clone(c.Server.Uplinks)
+	c.Server.Peer.Peers = slices.Clone(c.Server.Peer.Peers)
+	c.Server.PeerGroups = slices.Clone(c.Server.PeerGroups)
+	for i := range c.Server.PeerGroups {
+		c.Server.PeerGroups[i].Peers = slices.Clone(c.Server.PeerGroups[i].Peers)
+	}
+	return c
+}
+
+// FreezeReload holds configuration and resource changes steady during handoff.
+// The caller must release before Cleanup waits for a queued SIGHUP reload.
+func FreezeReload() func() {
+	reloadMu.Lock()
+	return reloadMu.Unlock
 }

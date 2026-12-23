@@ -1,8 +1,8 @@
 // Package acl implements ordered IP/CIDR access-control lists. Each rule is
-// either "allow <CIDR>" or "deny <CIDR>"; rules are evaluated in order and the
+// either "allow <IP or CIDR>" or "deny <IP or CIDR>"; rules are evaluated in order and the
 // first matching rule decides. When a list has any rules, the default policy
 // is denied (an address matching no rule is rejected). An empty/nil list allows
-// everything, preserving the previous open behaviour.
+// everything.
 package acl
 
 import (
@@ -22,7 +22,7 @@ type List struct {
 	rules []rule
 }
 
-// Compile parses a slice of "allow <CIDR>" / "deny <CIDR>" strings into a List.
+// Compile parses a slice of "allow <IP or CIDR>" / "deny <IP or CIDR>" strings into a List.
 // A nil or empty input yields a nil List (allow all). Invalid entries produce
 // an error and the offending rule text.
 func Compile(specs []string) (*List, error) {
@@ -33,7 +33,7 @@ func Compile(specs []string) (*List, error) {
 	for _, spec := range specs {
 		fields := strings.Fields(spec)
 		if len(fields) != 2 {
-			return nil, fmt.Errorf("invalid acl rule %q: want \"allow|deny <CIDR>\"", spec)
+			return nil, fmt.Errorf("invalid acl rule %q: want \"allow|deny <IP or CIDR>\"", spec)
 		}
 		var allow bool
 		switch strings.ToLower(fields[0]) {
@@ -43,6 +43,9 @@ func Compile(specs []string) (*List, error) {
 			allow = false
 		default:
 			return nil, fmt.Errorf("invalid acl action %q in rule %q", fields[0], spec)
+		}
+		if ip, err := netip.ParseAddr(fields[1]); err == nil && ip.Zone() == "" {
+			fields[1] = netip.PrefixFrom(ip, ip.BitLen()).String()
 		}
 		prefix, err := netip.ParsePrefix(fields[1])
 		if err != nil {
@@ -87,11 +90,15 @@ func (l *List) AllowAddr(ip netip.Addr) bool {
 // prefixContains reports whether prefix p contains ip, treating an
 // IPv4-mapped prefix and a plain IPv4 address (and vice versa) as comparable.
 func prefixContains(p netip.Prefix, ip netip.Addr) bool {
-	pa := p.Addr().Unmap()
-	if pa.Is4() != ip.Is4() {
-		return false
+	return normalise(p).Contains(ip.Unmap())
+}
+
+func normalise(p netip.Prefix) netip.Prefix {
+	if p.Addr().Is4In6() && p.Bits() >= 96 {
+		// The mapped IPv4 subnet begins after the 96-bit IPv6 prefix.
+		p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
 	}
-	return netip.PrefixFrom(pa, p.Bits()).Contains(ip)
+	return p
 }
 
 // parseIP extracts a netip.Addr from a bare IP, "ip:port" or "[ip]:port".
