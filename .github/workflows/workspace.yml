@@ -5,6 +5,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      release_tag:
+        description: Existing tag to publish, e.g. v1.4.0 (run on the default branch, leave empty to test only)
+        required: false
+        type: string
       aprsutils_ref:
         description: Override the aprsutils commit, tag or branch
         required: false
@@ -28,6 +32,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 75
     outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      tag_object: ${{ steps.tag.outputs.tag_object }}
       version: ${{ steps.tag.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,6 +41,63 @@ jobs:
           path: aprsgo
           fetch-depth: 0
           persist-credentials: false
+      - name: Select the release tag
+        id: tag
+        if: >-
+          (github.event_name == 'push' && github.ref_type == 'tag' && github.event.created) ||
+          (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+        working-directory: aprsgo
+        env:
+          TAG: ${{ inputs.release_tag || github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          LIBRARY_OVERRIDE: ${{ inputs.aprsutils_ref }}
+        run: |
+          version="v${TAG#v}"
+          if [[ ! $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ || ${#version} -gt 128 ]]; then
+            if [[ $GITHUB_EVENT_NAME == push ]]; then exit 0; fi
+            echo 'Expected an existing version tag such as v1.4.0' >&2
+            exit 1
+          fi
+          ref="refs/tags/$TAG"
+          if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
+            if [[ $GITHUB_REF != "refs/heads/$DEFAULT_BRANCH" || -n $LIBRARY_OVERRIDE ]]; then
+              echo 'Publish from the default branch with aprsutils_ref left empty' >&2
+              exit 1
+            fi
+            git switch --detach "$ref"
+          fi
+          # Compare the tag object with the remote and its commit with the build
+          object=$(git rev-parse --verify "$ref")
+          if [[ $(git rev-parse --verify "$ref^{commit}") != "$(git rev-parse HEAD)" ]]; then
+            echo "Tag $TAG does not point to the checked-out commit" >&2
+            exit 1
+          fi
+          {
+            echo "tag=$TAG"
+            echo "tag_object=$object"
+            echo "version=$version"
+          } >> "$GITHUB_OUTPUT"
+      - name: Check the remote tag before building
+        if: steps.tag.outputs.version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          TAG_OBJECT: ${{ steps.tag.outputs.tag_object }}
+        run: &check-remote-tag |
+          ref="refs/tags/$TAG"
+          if ! remote=$(git -c credential.helper='!gh auth git-credential' ls-remote --exit-code --refs \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$ref"); then
+            echo "Could not read remote tag $TAG" >&2
+            exit 1
+          fi
+          if [[ $remote != "$TAG_OBJECT"$'\t'"$ref" ]]; then
+            echo "Tag $TAG changed since checkout" >&2
+            exit 1
+          fi
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG already exists" >&2
+            exit 1
+          fi
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27.5'
@@ -70,30 +133,28 @@ jobs:
         run: |
           git -C aprsutils rev-parse HEAD
           bash aprsgo/scripts/check-workspace.sh "$GITHUB_WORKSPACE/aprsutils"
-      - name: Select newly created version tags
-        id: tag
-        if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created
-        run: |
-          version="v${GITHUB_REF_NAME#v}"
-          if [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ && ${#version} -le 128 ]]; then
-            echo "version=$version" >> "$GITHUB_OUTPUT"
-          fi
       - name: Build tagged binaries and check the container
         if: steps.tag.outputs.version
         working-directory: aprsgo
         env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          TAG_OBJECT: ${{ steps.tag.outputs.tag_object }}
           VERSION: ${{ steps.tag.outputs.version }}
         run: |
           out="$RUNNER_TEMP/bundle"
           # Keep the cross-compilation cache out of the regular test cache
           GOCACHE="$RUNNER_TEMP/release-cache" bash scripts/build-release.sh ../aprsutils "$VERSION" "$out"
           git rev-parse HEAD > "$out/revision"
+          if [[ $(cat "$out/revision") != "$(git rev-parse --verify "$TAG_OBJECT^{commit}")" ]]; then
+            echo "Build revision changed after selecting $TAG" >&2
+            exit 1
+          fi
           banner=$("$out/assets/aprsgo-$VERSION-linux-amd64" -v)
           [[ $banner == "APRSGo ${VERSION#v}/"* ]]
           codename=${banner#*/}
           printf 'APRSGo %s (%s)\n' "$VERSION" "$codename" > "$out/title.txt"
-          bash scripts/release-notes.sh "$VERSION" "$codename" "$(git -C ../aprsutils rev-parse HEAD)" \
-            "ghcr.io/${GITHUB_REPOSITORY,,}" > "$out/notes.md"
+          GITHUB_REF_NAME="$TAG" bash scripts/release-notes.sh "$VERSION" "$codename" \
+            "$(git -C ../aprsutils rev-parse HEAD)" "ghcr.io/${GITHUB_REPOSITORY,,}" > "$out/notes.md"
           docker build --build-arg VERSION="$VERSION" --tag aprsgo:check "$out"
           docker run --rm --network none --read-only -e APRSGO_SERVER_ID=TESTING aprsgo:check -y
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -107,13 +168,19 @@ jobs:
 
   publish:
     needs: verify
-    if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created && needs.verify.outputs.version
+    if: >-
+      needs.verify.outputs.version && needs.verify.outputs.tag_object &&
+      ((github.event_name == 'push' && github.ref_type == 'tag' && github.event.created) ||
+       (github.event_name == 'workflow_dispatch' && inputs.release_tag != '' &&
+        github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
+    concurrency: publish-${{ needs.verify.outputs.version }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: write
       packages: write
     env:
+      TAG: ${{ needs.verify.outputs.tag }}
       VERSION: ${{ needs.verify.outputs.version }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -121,19 +188,18 @@ jobs:
           name: aprsgo-release
       - name: Verify release checksums
         run: cd assets && sha256sum --check SHA256SUMS
+      - name: Verify the remote tag before publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_OBJECT: ${{ needs.verify.outputs.tag_object }}
+        run: *check-remote-tag
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Publish Linux images and GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          tag="$GITHUB_REF_NAME"
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release $tag already exists" >&2
-            exit 1
-          fi
-          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$tag" --jq .sha)
-          [[ $sha == "$(cat revision)" ]] || { echo 'Tag changed after verification' >&2; exit 1; }
+          sha=$(cat revision)
           echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker buildx build --platform "$(cat platforms)" --build-arg VERSION="$VERSION" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
@@ -142,11 +208,11 @@ jobs:
             --tag "$image:$VERSION" --push .
           flags=()
           if [[ $VERSION == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "$tag" assets/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+          gh release create "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "$(cat title.txt)" --notes-file notes.md "${flags[@]}"
           if [[ $VERSION != *-* ]]; then
             latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
-            if [[ $latest == "$tag" ]]; then
+            if [[ $latest == "$TAG" ]]; then
               docker buildx imagetools create --tag "$image:latest" "$image:$VERSION"
             fi
           fi

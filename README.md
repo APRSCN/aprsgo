@@ -286,6 +286,13 @@ verification. The publish job uses `GITHUB_TOKEN` with `contents: write` and
   Use an annotated tag for hand-written release notes. Lightweight tags use
   commit subjects since the preceding stable version.
 
+If publication fails before the GitHub Release is created, keep the tag.
+In **Actions → APRSGo tests and releases → Run workflow**, select the default
+branch, enter the original tag in `release_tag` and leave `aprsutils_ref`
+empty. This uses the current workflow to test and build the tagged source.
+It stops if the tag changes or a release already exists. Leaving `release_tag`
+empty runs verification only.
+
 To test the build locally after generating `web/dist`, use a new output
 directory outside the repository. Omit `linux/amd64 linux/arm64` to build
 every target. The first argument `-` uses `go.mod`. A local library directory
