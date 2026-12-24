@@ -135,6 +135,35 @@ func TestMonitoringErrorSeries(t *testing.T) {
 	}
 }
 
+func TestStatusEmailVisibility(t *testing.T) {
+	testSetup()
+	cfg := config.Get()
+	cfg.Admin.Name = "Operator"
+	cfg.Admin.Email = "operator@example.invalid"
+	app := newTestApp()
+
+	type contact struct{ Admin, Email string }
+	for _, show := range []bool{false, true, false} {
+		cfg.Server.ShowEmail = show
+		config.Set(cfg)
+		want := contact{Admin: cfg.Admin.Name}
+		if show {
+			want.Email = cfg.Admin.Email
+		}
+		var dashboard struct{ Data struct{ Server contact } }
+		var monitor struct{ Server contact }
+		if err := json.Unmarshal(monitorGet(t, app, "/api/status", http.StatusOK), &dashboard); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(monitorGet(t, app, "/status.json", http.StatusOK), &monitor); err != nil {
+			t.Fatal(err)
+		}
+		if dashboard.Data.Server != want || monitor.Server != want {
+			t.Errorf("show_email=%t: dashboard %+v, monitor %+v, want %+v", show, dashboard.Data.Server, monitor.Server, want)
+		}
+	}
+}
+
 func TestHealthAndStatus(t *testing.T) {
 	testSetup()
 	cfg := config.Get()

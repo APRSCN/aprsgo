@@ -47,6 +47,8 @@ server:
   status:
     host: "127.0.0.1"
     port: 14501
+  # Set to true to publish admin.email on the dashboard, /api/status and /status.json
+  show_email: false
   # Mode: fullfeed [Everything] / client [Client-defined filters] /
   #       clientonly [User filters with client-only Q conversion] /
   #       dupefeed [Duplicates only, TAB-prefixed, receive-only] /
@@ -168,7 +170,7 @@ server:
   #          host: "192.0.2.10"
   #          port: 16404
   #          protocol: "tcp"
-# Server operator contact.
+# The operator name is public. Email visibility follows server.show_email
 admin:
   name: "Name, MYCALL"
   email: "email@example.com"

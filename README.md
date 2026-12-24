@@ -175,6 +175,7 @@ normal validation rules still apply.
 | Setting | Example environment assignment |
 | --- | --- |
 | Server and contacts | `APRSGO_SERVER_ID=TESTING`, `APRSGO_ADMIN_EMAIL=operator@example.org` |
+| Publish the operator email address | `APRSGO_SERVER_SHOW_EMAIL=true` |
 | Logging | `APRSGO_LOG_LEVEL=info`, `APRSGO_LOG_OUTPUT=stdout` |
 | First listener | `APRSGO_SERVER_LISTENERS_0_PORT=14581` |
 | Container status port | `APRSGO_SERVER_HTTP_STATUS_0_PORT=14502` |
@@ -310,6 +311,12 @@ docker buildx build --platform "$(cat "$out/platforms")" --build-arg VERSION=v1.
 `server.status` combines both roles in native configuration. Use separate
 `http_status` and `http_upload` endpoints, or the `HTTPStatus` and `HTTPUpload`
 directives, to publish monitoring independently of uploads.
+
+The dashboard shows `admin.name` by default and keeps `admin.email` private.
+To publish the address on the dashboard, `/api/status` and `/status.json`,
+set `show_email: true` under `server` in YAML or use
+`HTTPStatusOptions ShowEmail=1` in a directive file. Reload the configuration
+after editing the file.
 
 Send a login line with a valid passcode followed by the packet lines. HTTP
 requires `application/octet-stream`. The last packet may omit its terminator.

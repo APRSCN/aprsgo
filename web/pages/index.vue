@@ -245,7 +245,7 @@ function onLocaleChange(code: string) {
           <el-descriptions :column="1" border size="small">
             <el-descriptions-item :label="t('server.version')">{{ server.software }} {{ server.version }} {{ server.codename }}</el-descriptions-item>
             <el-descriptions-item :label="t('server.admin')">{{ server.admin }}</el-descriptions-item>
-            <el-descriptions-item :label="t('server.email')">{{ server.email }}</el-descriptions-item>
+            <el-descriptions-item v-if="server.email?.trim()" :label="t('server.email')">{{ server.email }}</el-descriptions-item>
             <el-descriptions-item :label="t('server.osArch')">{{ server.os }} / {{ server.arch }}</el-descriptions-item>
             <el-descriptions-item :label="t('server.cpuModel')">{{ server.model }}</el-descriptions-item>
             <el-descriptions-item :label="t('server.time')">{{ formatTime(server.now) }}</el-descriptions-item>
